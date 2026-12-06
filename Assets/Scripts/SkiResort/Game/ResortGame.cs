@@ -1,0 +1,1662 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using AlpineResort.Sim;
+using AlpineResort.UI;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+
+namespace AlpineResort.Game
+{
+    [Serializable]
+    public sealed class ResortSlotData
+    {
+        public int Slot;
+        public string ResortName;
+        public MountainProfile Mountain;
+        public double HoursPlayed;
+        public int SeasonsCompleted;
+        public int Day;
+        public string SavedAt;
+        public ResortSimState Simulation;
+    }
+
+    public static class SaveSlotStore
+    {
+        public const int SlotCount = 3;
+        private const string Prefix = "GlacierRidge.SaveSlot.";
+
+        public static ResortSlotData Load(int slot)
+        {
+            if (slot < 0 || slot >= SlotCount)
+                return null;
+            string json = PlayerPrefs.GetString(Prefix + slot, string.Empty);
+            if (string.IsNullOrEmpty(json))
+                return null;
+            try { return JsonUtility.FromJson<ResortSlotData>(json); }
+            catch { return null; }
+        }
+
+        public static void Save(ResortSlotData data)
+        {
+            if (data == null || data.Slot < 0 || data.Slot >= SlotCount)
+                return;
+            data.SavedAt = DateTime.Now.ToString("MMM d, yyyy  h:mm tt");
+            PlayerPrefs.SetString(Prefix + data.Slot, JsonUtility.ToJson(data));
+            PlayerPrefs.Save();
+        }
+
+        public static void Delete(int slot)
+        {
+            if (slot < 0 || slot >= SlotCount)
+                return;
+            PlayerPrefs.DeleteKey(Prefix + slot);
+            PlayerPrefs.Save();
+        }
+    }
+
+    public enum BuildTool
+    {
+        None,
+        Run,
+        Lift,
+        SnowCannon
+    }
+
+    /// <summary>Owns the simulation, the world and the game loop.</summary>
+    public sealed class ResortGame : MonoBehaviour
+    {
+        public static ResortGame Instance;
+
+        [System.NonSerialized] public ResortSim Sim;
+        public ResortVisuals Visuals;
+        public AlpineTerrain Terrain;
+        public OrbitCamera Orbit;
+        public SkiPlayer Skier;
+        public ResortHud Hud;
+        public Camera GameCamera;
+
+        public float DaySeconds = 16f;
+        public float Speed = 1f;
+        public bool Paused;
+        public float DayProgress;
+        public string Status = "";
+        public float StatusUntil;
+        public int SelectedRunId = -1;
+
+        public BuildTool Tool = BuildTool.None;
+        public LiftKind ToolLiftKind = LiftKind.Chair4;
+        public SnowGunType ToolSnowGunType = SnowGunType.FanGun;
+        public bool HasFirstPoint;
+        public Vector3 FirstPoint;
+        public bool AwaitingBuildConfirmation;
+        public Vector3 PendingSecondPoint;
+        public Vector3 CursorPoint;
+        public bool CursorOnTerrain;
+        public float PendingCost;
+        public float SnowCannonYaw;
+        public string PendingWarning = "";
+        public bool MenuOpen = true;
+        public int CurrentSlot = -1;
+        public bool SlotTransitionInProgress;
+        public string SlotTransitionMessage = "";
+        public int GraphicsPreset { get; private set; }
+        public float SnowParticleScale { get; private set; } = 1f;
+        public bool CinematicLookEnabled { get; private set; } = true;
+        public bool SnowCoverageOverlay { get; private set; }
+
+        private LineRenderer _previewLine;
+        private GameObject _firstMarker;
+        private GameObject _cursorMarker;
+        private GameObject _snowLancePreview;
+        private GameObject _snowFanPreview;
+        private Material _previewGood;
+        private Material _previewBad;
+        private ParticleSystem _snowfall;
+        private Light _sun;
+        private Volume _cinematicVolume;
+        private GameObject _snowObject;
+        private ParticleSystem _cloudCover;
+        private Material _cloudMaterial;
+        private Texture2D _cloudTexture;
+        private Color _targetSunColor;
+        private Color _targetFogColor;
+        private Color _targetAmbientSky;
+        private Color _targetAmbientEquator;
+        private Color _targetAmbientGround;
+        private float _targetSunIntensity;
+        private float _targetFogStart;
+        private float _targetFogEnd;
+        private float _targetCloudOpacity;
+        private float _cloudOpacity;
+        private float _visualClockSeconds = 115f;
+        private bool _weatherLookInitialized;
+        private const float VisualDayDurationSeconds = 480f;
+        private const string GraphicsPresetKey = "GlacierRidge.GraphicsPreset";
+        private const string SnowParticleScaleKey = "GlacierRidge.SnowParticleScale";
+        private const string CinematicLookKey = "GlacierRidge.CinematicLook";
+        private double _loadedHours;
+        private float _sessionSeconds;
+        private float _autosaveTimer;
+        private const string PendingMountainKey = "GlacierRidge.PendingMountain";
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Boot()
+        {
+            if (FindAnyObjectByType<ResortGame>() != null)
+                return;
+            GameObject game = new GameObject("Alpine Tycoon Resort");
+            game.AddComponent<ResortGame>();
+        }
+
+        private void Awake()
+        {
+            Instance = this;
+            GraphicsPreset = Mathf.Clamp(PlayerPrefs.GetInt(GraphicsPresetKey, 1), 0, 2);
+            SnowParticleScale = Mathf.Clamp(PlayerPrefs.GetFloat(SnowParticleScaleKey, 1f), 0.35f, 1.5f);
+            CinematicLookEnabled = PlayerPrefs.GetInt(CinematicLookKey, 1) != 0;
+            AlpineTerrain.ActiveProfile = (MountainProfile)PlayerPrefs.GetInt(PendingMountainKey, (int)MountainProfile.Stratton);
+            Sim = new ResortSim(1);
+            BuildWorld();
+            MenuOpen = true;
+            Paused = true;
+            if (Orbit != null)
+                Orbit.enabled = false;
+            ApplyWeatherLook();
+            if (!MenuOpen)
+                SetStatus("WASD pan · Shift fast pan · mouse wheel or +/- zoom · right mouse orbit", 8f);
+        }
+
+        private void Update()
+        {
+            if (Sim == null)
+                return;
+
+            ReadGlobalInput();
+            _visualClockSeconds += Time.unscaledDeltaTime;
+            BlendWeatherLook(Time.unscaledDeltaTime);
+            if (MenuOpen)
+                return;
+
+            UpdateBuildPreview();
+
+            bool skiing = Skier != null && Skier.Active;
+            if (Orbit != null)
+            {
+                Orbit.InputEnabled = !skiing;
+                Orbit.PointerInputEnabled = !skiing && !Hud.PointerOverUi;
+                Orbit.PanEnabled = Tool == BuildTool.None;
+            }
+
+            _sessionSeconds += Time.unscaledDeltaTime;
+            _autosaveTimer += Time.unscaledDeltaTime;
+            if (_autosaveTimer >= 20f)
+            {
+                _autosaveTimer = 0f;
+                SaveCurrentSlot();
+            }
+
+            if (skiing)
+                return;
+
+            if (!Paused && !Sim.Bankruptcy && !Sim.SeasonReviewPending)
+            {
+                DayProgress += Time.unscaledDeltaTime * Speed / Mathf.Max(1f, DaySeconds);
+                if (DayProgress >= 1f)
+                    AdvanceDay();
+            }
+
+            if (Visuals != null)
+                Visuals.UpdateVisuals(Time.unscaledDeltaTime, Sim);
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused)
+                SaveCurrentSlot();
+        }
+
+        private void OnApplicationQuit()
+        {
+            SaveCurrentSlot();
+        }
+
+        public void BeginNewSlot(int slot, MountainProfile mountain)
+        {
+            if (slot < 0 || slot >= SaveSlotStore.SlotCount || SlotTransitionInProgress)
+                return;
+            SaveSlotStore.Delete(slot);
+            PlayerPrefs.SetInt(PendingMountainKey, (int)mountain);
+            PlayerPrefs.Save();
+            StartCoroutine(TransitionToSlot(slot, mountain, null));
+        }
+
+        public void ContinueSlot(int slot)
+        {
+            ResortSlotData data = SaveSlotStore.Load(slot);
+            if (data == null || data.Simulation == null || SlotTransitionInProgress)
+                return;
+            StartCoroutine(TransitionToSlot(slot, data.Mountain, data));
+        }
+
+        private IEnumerator TransitionToSlot(int slot, MountainProfile mountain, ResortSlotData savedData)
+        {
+            SlotTransitionInProgress = true;
+            SlotTransitionMessage = savedData == null ? "BUILDING YOUR MOUNTAIN..." : "RESTORING YOUR RESORT...";
+            MenuOpen = true;
+            Paused = true;
+            if (Orbit != null)
+                Orbit.enabled = false;
+            yield return null;
+            ClearGeneratedWorld();
+            yield return null;
+
+            try
+            {
+                AlpineTerrain.ActiveProfile = mountain;
+                CurrentSlot = slot;
+                DayProgress = 0f;
+                Speed = 1f;
+                Status = "";
+                StatusUntil = 0f;
+                SelectedRunId = -1;
+                Tool = BuildTool.None;
+                HasFirstPoint = false;
+                AwaitingBuildConfirmation = false;
+                CursorOnTerrain = false;
+                PendingCost = 0f;
+                PendingWarning = "";
+                _loadedHours = savedData != null ? savedData.HoursPlayed : 0.0;
+                _sessionSeconds = 0f;
+                _autosaveTimer = 0f;
+                Sim = new ResortSim(1);
+
+                BuildWorld();
+                if (savedData == null)
+                {
+                    SeedStartingResort();
+                    Visuals.SyncResort(Sim, true);
+                }
+                else
+                {
+                    Sim.RestoreState(savedData.Simulation);
+                    Visuals.SyncResort(Sim, true);
+                    for (int i = 0; i < Sim.SnowCannons.Count; i++)
+                        Visuals.AddSnowCannon(Sim.SnowCannons[i]);
+                }
+                ApplyWeatherLook();
+                MenuOpen = false;
+                Paused = false;
+                if (Orbit != null)
+                    Orbit.enabled = true;
+                SlotTransitionMessage = "";
+                SaveCurrentSlot();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                MenuOpen = true;
+                Paused = true;
+                SlotTransitionMessage = "Could not start the resort: " + exception.Message;
+            }
+            finally
+            {
+                SlotTransitionInProgress = false;
+            }
+        }
+
+        private void ClearGeneratedWorld()
+        {
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                GameObject child = transform.GetChild(i).gameObject;
+                if (Application.isPlaying)
+                    Destroy(child);
+                else
+                    DestroyImmediate(child);
+            }
+            Terrain = null;
+            Visuals = null;
+            Skier = null;
+            _previewLine = null;
+            _firstMarker = null;
+            _cursorMarker = null;
+            _snowLancePreview = null;
+            _snowFanPreview = null;
+            _snowfall = null;
+            _snowObject = null;
+            if (_cloudMaterial != null)
+            {
+                if (Application.isPlaying) Destroy(_cloudMaterial);
+                else DestroyImmediate(_cloudMaterial);
+            }
+            if (_cloudTexture != null)
+            {
+                if (Application.isPlaying) Destroy(_cloudTexture);
+                else DestroyImmediate(_cloudTexture);
+            }
+            _cloudCover = null;
+            _cloudMaterial = null;
+            _cloudTexture = null;
+        }
+
+        public void SaveCurrentSlot()
+        {
+            if (CurrentSlot < 0 || CurrentSlot >= SaveSlotStore.SlotCount || Sim == null || MenuOpen)
+                return;
+            ResortSlotData data = new ResortSlotData
+            {
+                Slot = CurrentSlot,
+                ResortName = "Glacier Ridge",
+                Mountain = AlpineTerrain.ActiveProfile,
+                HoursPlayed = _loadedHours + (_sessionSeconds / 3600.0),
+                SeasonsCompleted = Sim.SeasonsCompleted,
+                Day = Sim.Day,
+                Simulation = Sim.CaptureState()
+            };
+            SaveSlotStore.Save(data);
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+                Instance = null;
+        }
+
+        // ---- World assembly --------------------------------------------------
+
+        private void BuildWorld()
+        {
+            GameCamera = Camera.main;
+            if (GameCamera == null)
+                GameCamera = FindAnyObjectByType<Camera>();
+            if (GameCamera == null)
+            {
+                GameObject cameraObject = new GameObject("Main Camera");
+                cameraObject.tag = "MainCamera";
+                GameCamera = cameraObject.AddComponent<Camera>();
+                cameraObject.AddComponent<AudioListener>();
+            }
+            GameCamera.enabled = true;
+            GameCamera.fieldOfView = 55f;
+            GameCamera.nearClipPlane = 0.3f;
+            GameCamera.farClipPlane = 4000f;
+            GameCamera.clearFlags = CameraClearFlags.Skybox;
+            ConfigurePresentationQuality();
+
+            GameObject sunObject = new GameObject("Sun");
+            sunObject.transform.SetParent(transform, false);
+            _sun = sunObject.AddComponent<Light>();
+            _sun.type = LightType.Directional;
+            // Keep the snow white under direct light; warm light made the whole mountain read yellow.
+            _sun.color = new Color(0.96f, 0.985f, 1f);
+            _sun.intensity = 1.45f;
+            _sun.shadows = LightShadows.Soft;
+            _sun.shadowStrength = 0.9f;
+            _sun.shadowBias = 0.025f;
+            // Keep the shadow contact close to the terrain; a large normal bias makes the mountain look flat.
+            _sun.shadowNormalBias = 0.28f;
+            // Cross-lit from the south-west so the mountain's faces read as slopes, not a white dome.
+            _sun.transform.rotation = Quaternion.Euler(33f, 128f, 0f);
+            RenderSettings.sun = _sun;
+
+            SetupSky();
+            SetupCinematicVolume();
+
+            GameObject terrainObject = new GameObject("Alpine Terrain");
+            terrainObject.transform.SetParent(transform, false);
+            Terrain = terrainObject.AddComponent<AlpineTerrain>();
+            Terrain.Build();
+            Terrain.SetSeasonalSnowCoverage((float)Sim.SeasonalSnowCoverage);
+
+            GameObject visualsObject = new GameObject("Resort");
+            visualsObject.transform.SetParent(transform, false);
+            Visuals = visualsObject.AddComponent<ResortVisuals>();
+            Visuals.Initialize(Terrain);
+            Visuals.SetSeasonalState((float)Sim.SeasonalSnowCoverage);
+
+            Orbit = GameCamera.GetComponent<OrbitCamera>();
+            if (Orbit == null)
+                Orbit = GameCamera.gameObject.AddComponent<OrbitCamera>();
+            Orbit.Camera = GameCamera;
+            Orbit.Target = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
+                ? new Vector3(-150f, 105f, -80f)
+                : new Vector3(-210f, 440f, -335f);
+            Orbit.Yaw = 181f;
+            Orbit.Pitch = 34f;
+            Orbit.Distance = AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? 320f : 390f;
+            Orbit.MinimumDistance = 72f;
+            Orbit.Snap();
+
+            GameObject skierObject = new GameObject("Player Skier");
+            skierObject.transform.SetParent(transform, false);
+            Skier = skierObject.AddComponent<SkiPlayer>();
+            Skier.Initialize(GameCamera);
+            Skier.RunCompleted += OnSkiRunCompleted;
+
+            CreatePreviewObjects();
+            CreateSnowfall();
+            CreateCloudCover();
+
+            if (Hud == null)
+                Hud = GetComponent<ResortHud>();
+            if (Hud == null)
+                Hud = gameObject.AddComponent<ResortHud>();
+            Hud.Game = this;
+            Hud.ResetForSlot(AlpineTerrain.ActiveProfile);
+        }
+
+        private void ConfigurePresentationQuality()
+        {
+            float shadowDistance = GraphicsPreset == 0 ? 720f : GraphicsPreset == 1 ? 1120f : 1500f;
+            int shadowMapSize = GraphicsPreset == 0 ? 1024 : GraphicsPreset == 1 ? 2048 : 4096;
+            int cascades = GraphicsPreset == 0 ? 2 : 4;
+            int antiAliasing = GraphicsPreset == 0 ? 2 : 4;
+            QualitySettings.shadowDistance = shadowDistance;
+            QualitySettings.shadowResolution = GraphicsPreset == 0 ? UnityEngine.ShadowResolution.Medium : GraphicsPreset == 1 ? UnityEngine.ShadowResolution.High : UnityEngine.ShadowResolution.VeryHigh;
+            QualitySettings.shadowCascades = cascades;
+            QualitySettings.antiAliasing = antiAliasing;
+
+            UniversalRenderPipelineAsset pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            if (pipeline == null)
+                return;
+
+            // The default PC shadow distance was 50 m, shorter than the camera's distance to the resort.
+            // Extend it across the playable mountain so trees, lifts and terrain shape cast visible shadows.
+            pipeline.shadowDistance = shadowDistance;
+            pipeline.shadowCascadeCount = cascades;
+            pipeline.mainLightShadowmapResolution = shadowMapSize;
+            pipeline.msaaSampleCount = antiAliasing;
+
+            UniversalAdditionalCameraData cameraData = GameCamera.GetUniversalAdditionalCameraData();
+            cameraData.renderPostProcessing = true;
+            cameraData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+            cameraData.antialiasingQuality = AntialiasingQuality.High;
+        }
+
+        public void SetGraphicsPreset(int preset)
+        {
+            GraphicsPreset = Mathf.Clamp(preset, 0, 2);
+            PlayerPrefs.SetInt(GraphicsPresetKey, GraphicsPreset);
+            PlayerPrefs.Save();
+            if (GameCamera != null)
+                ConfigurePresentationQuality();
+            string[] names = { "Performance", "High", "Ultra" };
+            SetStatus(names[GraphicsPreset] + " graphics applied. Shadow range and detail updated.", 4f);
+        }
+
+        public void SetSnowParticleScale(float scale)
+        {
+            SnowParticleScale = Mathf.Clamp(scale, 0.35f, 1.5f);
+            PlayerPrefs.SetFloat(SnowParticleScaleKey, SnowParticleScale);
+            PlayerPrefs.Save();
+            ApplyWeatherLook();
+        }
+
+        public void SetSnowCoverageOverlay(bool enabled)
+        {
+            SnowCoverageOverlay = enabled;
+            if (Visuals != null && Sim != null)
+                Visuals.SetSnowCoverageOverlay(enabled, Sim);
+        }
+
+        public void SetCinematicLook(bool enabled)
+        {
+            CinematicLookEnabled = enabled;
+            PlayerPrefs.SetInt(CinematicLookKey, enabled ? 1 : 0);
+            PlayerPrefs.Save();
+            if (_cinematicVolume != null)
+                _cinematicVolume.enabled = enabled;
+            SetStatus(enabled ? "Cinematic alpine grading enabled." : "Natural color grading enabled.", 3f);
+        }
+
+        private void SetupCinematicVolume()
+        {
+            GameObject volumeObject = new GameObject("Alpine cinematic grading");
+            volumeObject.transform.SetParent(transform, false);
+            Volume volume = volumeObject.AddComponent<Volume>();
+            _cinematicVolume = volume;
+            volume.enabled = CinematicLookEnabled;
+            volume.isGlobal = true;
+            volume.priority = 5f;
+            volume.weight = 1f;
+            volume.profile = ScriptableObject.CreateInstance<VolumeProfile>();
+
+            ColorAdjustments color = volume.profile.Add<ColorAdjustments>(true);
+            color.postExposure.Override(0.1f);
+            color.contrast.Override(12f);
+            color.saturation.Override(8f);
+            color.colorFilter.Override(new Color(0.96f, 0.985f, 1f, 1f));
+
+            Tonemapping tonemapping = volume.profile.Add<Tonemapping>(true);
+            tonemapping.mode.Override(TonemappingMode.ACES);
+
+            Bloom bloom = volume.profile.Add<Bloom>(true);
+            bloom.threshold.Override(1.25f);
+            bloom.intensity.Override(0.22f);
+            bloom.scatter.Override(0.58f);
+            bloom.tint.Override(new Color(0.78f, 0.88f, 1f, 1f));
+
+            Vignette vignette = volume.profile.Add<Vignette>(true);
+            vignette.intensity.Override(0.12f);
+            vignette.smoothness.Override(0.72f);
+            vignette.rounded.Override(true);
+
+            FilmGrain grain = volume.profile.Add<FilmGrain>(true);
+            grain.type.Override(FilmGrainLookup.Thin1);
+            grain.intensity.Override(0.08f);
+            grain.response.Override(0.75f);
+        }
+
+        private void SetupSky()
+        {
+            Shader skyShader = Shader.Find("Skybox/Procedural");
+            if (skyShader != null)
+            {
+                Material sky = new Material(skyShader);
+                sky.name = "Alpine sky";
+                if (sky.HasProperty("_SkyTint"))
+                    sky.SetColor("_SkyTint", new Color(0.34f, 0.55f, 0.82f));
+                if (sky.HasProperty("_GroundColor"))
+                    sky.SetColor("_GroundColor", new Color(0.72f, 0.78f, 0.86f));
+                if (sky.HasProperty("_AtmosphereThickness"))
+                    sky.SetFloat("_AtmosphereThickness", 0.82f);
+                if (sky.HasProperty("_Exposure"))
+                    sky.SetFloat("_Exposure", 1.28f);
+                if (sky.HasProperty("_SunDisk"))
+                    sky.SetFloat("_SunDisk", 2f);
+                if (sky.HasProperty("_SunSize"))
+                    sky.SetFloat("_SunSize", 0.045f);
+                RenderSettings.skybox = sky;
+            }
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.54f, 0.66f, 0.84f);
+            RenderSettings.ambientEquatorColor = new Color(0.55f, 0.62f, 0.72f);
+            RenderSettings.ambientGroundColor = new Color(0.33f, 0.39f, 0.48f);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = new Color(0.75f, 0.82f, 0.92f);
+            RenderSettings.fogStartDistance = 700f;
+            RenderSettings.fogEndDistance = 2900f;
+        }
+
+        private void CreateCloudCover()
+        {
+            GameObject cloudObject = new GameObject("High alpine cloud cover");
+            cloudObject.transform.SetParent(transform, false);
+            _cloudCover = cloudObject.AddComponent<ParticleSystem>();
+
+            ParticleSystem.MainModule main = _cloudCover.main;
+            main.loop = true;
+            main.prewarm = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(80f, 135f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.18f, 0.42f);
+            main.startSize3D = true;
+            main.startSizeX = new ParticleSystem.MinMaxCurve(260f, 460f);
+            main.startSizeY = new ParticleSystem.MinMaxCurve(72f, 138f);
+            main.startSizeZ = 1f;
+            main.startColor = Color.white;
+            main.maxParticles = 72;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.gravityModifier = 0f;
+
+            ParticleSystem.EmissionModule emission = _cloudCover.emission;
+            emission.rateOverTime = 0f;
+            ParticleSystem.ShapeModule shape = _cloudCover.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(2600f, 1f, 2600f);
+            shape.position = new Vector3(0f, 225f, 0f);
+
+            ParticleSystem.VelocityOverLifetimeModule drift = _cloudCover.velocityOverLifetime;
+            drift.enabled = true;
+            drift.space = ParticleSystemSimulationSpace.World;
+            drift.x = 0.42f;
+            drift.y = 0.015f;
+            drift.z = -0.16f;
+
+            ParticleSystem.ColorOverLifetimeModule fade = _cloudCover.colorOverLifetime;
+            Gradient gradient = new Gradient();
+            gradient.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[]
+                {
+                    new GradientAlphaKey(0f, 0f),
+                    new GradientAlphaKey(0.84f, 0.18f),
+                    new GradientAlphaKey(0.84f, 0.74f),
+                    new GradientAlphaKey(0f, 1f)
+                });
+            fade.enabled = true;
+            fade.color = gradient;
+
+            ParticleSystemRenderer renderer = _cloudCover.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.sortMode = ParticleSystemSortMode.Distance;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            Shader cloudShader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            if (cloudShader == null)
+                cloudShader = Shader.Find("Sprites/Default");
+            if (cloudShader != null)
+            {
+                _cloudMaterial = new Material(cloudShader);
+                _cloudMaterial.name = "Procedural alpine cloud";
+                _cloudTexture = CreateCloudTexture();
+                if (_cloudMaterial.HasProperty("_BaseMap"))
+                    _cloudMaterial.SetTexture("_BaseMap", _cloudTexture);
+                if (_cloudMaterial.HasProperty("_MainTex"))
+                    _cloudMaterial.SetTexture("_MainTex", _cloudTexture);
+                if (_cloudMaterial.HasProperty("_BaseColor"))
+                    _cloudMaterial.SetColor("_BaseColor", new Color(0.79f, 0.86f, 0.96f, 0f));
+                if (_cloudMaterial.HasProperty("_Color"))
+                    _cloudMaterial.SetColor("_Color", new Color(0.79f, 0.86f, 0.96f, 0f));
+                renderer.sharedMaterial = _cloudMaterial;
+            }
+            _cloudCover.Play();
+            _cloudCover.Emit(12);
+        }
+
+        private static Texture2D CreateCloudTexture()
+        {
+            const int width = 256;
+            const int height = 128;
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, true, true);
+            texture.name = "Soft procedural cloud wisps";
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.filterMode = FilterMode.Trilinear;
+            texture.anisoLevel = 4;
+            var pixels = new Color[width * height];
+            for (int y = 0; y < height; y++)
+            {
+                float ny = (y / (float)(height - 1) - 0.5f) * 2f;
+                for (int x = 0; x < width; x++)
+                {
+                    float nx = (x / (float)(width - 1) - 0.5f) * 2f;
+                    float ellipse = Mathf.Sqrt(nx * nx + ny * ny * 2.3f);
+                    float edge = Mathf.Clamp01((1.02f - ellipse) * 2.8f);
+                    float broad = Mathf.PerlinNoise(x * 0.018f + 7.3f, y * 0.024f + 2.1f);
+                    float detail = Mathf.PerlinNoise(x * 0.061f + 14f, y * 0.073f + 19f);
+                    float noiseMask = Mathf.Clamp01((broad * 0.68f + detail * 0.32f - 0.28f) * 1.8f);
+                    float alpha = edge * noiseMask;
+                    pixels[y * width + x] = new Color(1f, 1f, 1f, alpha);
+                }
+            }
+            texture.SetPixels(pixels);
+            texture.Apply(true, true);
+            return texture;
+        }
+
+        private void SetCloudWeather(WeatherKind weather)
+        {
+            if (_cloudCover == null)
+                return;
+            float rate;
+            switch (weather)
+            {
+                case WeatherKind.PowderDump: rate = 0.34f; _targetCloudOpacity = 0.44f; break;
+                case WeatherKind.Storm: rate = 0.4f; _targetCloudOpacity = 0.48f; break;
+                case WeatherKind.Rain: rate = 0.3f; _targetCloudOpacity = 0.4f; break;
+                case WeatherKind.Overcast: rate = 0.27f; _targetCloudOpacity = 0.38f; break;
+                case WeatherKind.Flurries: rate = 0.16f; _targetCloudOpacity = 0.28f; break;
+                case WeatherKind.WarmSpell: rate = 0.08f; _targetCloudOpacity = 0.2f; break;
+                default: rate = 0.035f; _targetCloudOpacity = 0.13f; break;
+            }
+            ParticleSystem.EmissionModule emission = _cloudCover.emission;
+            emission.rateOverTime = rate;
+        }
+
+        private void CreateSnowfall()
+        {
+            _snowObject = new GameObject("Snowfall");
+            _snowObject.transform.SetParent(transform, false);
+            _snowfall = _snowObject.AddComponent<ParticleSystem>();
+
+            ParticleSystem.MainModule main = _snowfall.main;
+            main.loop = true;
+            main.prewarm = true;
+            main.startLifetime = 9f;
+            main.startSpeed = 3.2f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.5f, 1.1f);
+            main.maxParticles = 4000;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.gravityModifier = 0.06f;
+
+            ParticleSystem.EmissionModule emission = _snowfall.emission;
+            emission.rateOverTime = 900f;
+
+            ParticleSystem.ShapeModule shape = _snowfall.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(520f, 1f, 520f);
+            shape.position = new Vector3(0f, 155f, -60f);
+
+            ParticleSystem.ColorOverLifetimeModule colorOverLifetime = _snowfall.colorOverLifetime;
+            colorOverLifetime.enabled = false;
+
+            ParticleSystemRenderer renderer = _snowfall.GetComponent<ParticleSystemRenderer>();
+            Shader particleShader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            if (particleShader == null)
+                particleShader = Shader.Find("Sprites/Default");
+            if (particleShader == null)
+                particleShader = Shader.Find("Universal Render Pipeline/Unlit");
+            Material snowMaterial = new Material(particleShader);
+            if (snowMaterial.HasProperty("_BaseColor"))
+                snowMaterial.SetColor("_BaseColor", Color.white);
+            if (snowMaterial.HasProperty("_Color"))
+                snowMaterial.SetColor("_Color", Color.white);
+            renderer.material = snowMaterial;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+        }
+
+        private void CreatePreviewObjects()
+        {
+            GameObject preview = new GameObject("Build preview");
+            preview.transform.SetParent(transform, false);
+            _previewLine = preview.AddComponent<LineRenderer>();
+            _previewGood = MeshKit.Unlit(new Color(0.25f, 0.95f, 0.5f));
+            _previewBad = MeshKit.Unlit(new Color(0.95f, 0.28f, 0.28f));
+            _previewLine.material = _previewGood;
+            _previewLine.widthMultiplier = 1.6f;
+            _previewLine.useWorldSpace = true;
+            _previewLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _previewLine.positionCount = 0;
+
+            _firstMarker = MeshKit.Create("Start marker", BuildMarkerMesh(), _previewGood, transform);
+            _cursorMarker = MeshKit.Create("Cursor marker", BuildMarkerMesh(), _previewGood, transform);
+            _firstMarker.SetActive(false);
+            _cursorMarker.SetActive(false);
+            _snowLancePreview = CreateSnowLancePreview();
+            _snowLancePreview.SetActive(false);
+            _snowFanPreview = CreateSnowFanPreview();
+            _snowFanPreview.SetActive(false);
+        }
+
+        private GameObject CreateSnowFanPreview()
+        {
+            GameObject root = new GameObject("Fan gun placement preview");
+            root.transform.SetParent(transform, false);
+            CreatePreviewPart(PrimitiveType.Cube, root.transform, new Vector3(0f, 0.62f, 0f), new Vector3(2.5f, 0.28f, 1.8f));
+            CreatePreviewPart(PrimitiveType.Cube, root.transform, new Vector3(0f, 1.75f, -0.08f), new Vector3(0.42f, 2.3f, 0.42f));
+            CreatePreviewPart(PrimitiveType.Cube, root.transform, new Vector3(0f, 2.86f, 0f), new Vector3(2.35f, 0.2f, 1.8f));
+            GameObject barrel = CreatePreviewPart(PrimitiveType.Cylinder, root.transform, new Vector3(0f, 3.38f, 0.72f), new Vector3(2.25f, 0.58f, 2.25f));
+            barrel.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            CreatePreviewPart(PrimitiveType.Sphere, root.transform, new Vector3(0f, 3.38f, 1.32f), new Vector3(0.42f, 0.42f, 0.22f));
+            for (int side = -1; side <= 1; side += 2)
+            {
+                CreatePreviewPart(PrimitiveType.Cube, root.transform, new Vector3(side * 1.05f, 1.56f, 0f), new Vector3(0.14f, 1.95f, 0.14f));
+                GameObject wheel = CreatePreviewPart(PrimitiveType.Cylinder, root.transform, new Vector3(side * 1.18f, 0.5f, -0.44f), new Vector3(0.74f, 0.24f, 0.74f));
+                wheel.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+            }
+            return root;
+        }
+
+        private GameObject CreateSnowLancePreview()
+        {
+            GameObject root = new GameObject("Snow gun placement preview");
+            root.transform.SetParent(transform, false);
+            CreatePreviewPart(PrimitiveType.Cylinder, root.transform, new Vector3(0f, 0.12f, 0f), new Vector3(1.65f, 0.12f, 1.65f));
+            CreatePreviewPart(PrimitiveType.Cylinder, root.transform, new Vector3(0f, 3.75f, 0f), new Vector3(0.20f, 3.75f, 0.20f));
+            CreatePreviewPart(PrimitiveType.Cube, root.transform, new Vector3(0f, 7.7f, 0.18f), new Vector3(0.9f, 0.34f, 0.72f));
+            CreatePreviewPart(PrimitiveType.Sphere, root.transform, new Vector3(0f, 0.75f, 8f), new Vector3(6.8f, 1.7f, 9.2f));
+            return root;
+        }
+
+        private GameObject CreatePreviewPart(PrimitiveType type, Transform parent, Vector3 localPosition, Vector3 localScale)
+        {
+            GameObject part = GameObject.CreatePrimitive(type);
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = localPosition;
+            part.transform.localScale = localScale;
+            Collider collider = part.GetComponent<Collider>();
+            if (collider != null)
+                Destroy(collider);
+            part.GetComponent<Renderer>().sharedMaterial = _previewGood;
+            return part;
+        }
+
+        private void SetLancePreviewMaterial(Material material)
+        {
+            if (_snowLancePreview == null)
+                return;
+            Renderer[] renderers = _snowLancePreview.GetComponentsInChildren<Renderer>();
+            for (int i = 0; i < renderers.Length; i++)
+                renderers[i].sharedMaterial = material;
+        }
+
+        private void SetFanPreviewMaterial(Material material)
+        {
+            if (_snowFanPreview == null)
+                return;
+            Renderer[] renderers = _snowFanPreview.GetComponentsInChildren<Renderer>();
+            for (int i = 0; i < renderers.Length; i++)
+                renderers[i].sharedMaterial = material;
+        }
+
+        private Mesh BuildMarkerMesh()
+        {
+            MeshBuilder builder = new MeshBuilder();
+            builder.AddCylinder(new Vector3(0f, 0f, 0f), 3.2f, 0.6f, 12);
+            builder.AddCylinder(new Vector3(0f, 0.6f, 0f), 0.45f, 9f, 6);
+            builder.AddCone(new Vector3(0f, 9.6f, 0f), 2.2f, 4f, 8);
+            return builder.ToMesh("Marker");
+        }
+
+        /// <summary>Places the opening lift and two runs so the mountain is playable on day one.</summary>
+        private void SeedStartingResort()
+        {
+            Vector3 summitSearch = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
+                ? new Vector3(-318f, 0f, -347f)
+                : new Vector3(-270f, 0f, -520f);
+            Vector3 summit = FindSummit(summitSearch, 95f);
+            Vector3 basePoint = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
+                ? new Vector3(10f, 0f, 180f)
+                : new Vector3(summit.x - 4f, 0f, 210f);
+            basePoint.y = AlpineTerrain.SampleHeight(basePoint.x, basePoint.z);
+
+            float length, vertical, steepness;
+            List<Vector3> liftPath = Visuals.BuildPath(basePoint, summit);
+            ResortVisuals.MeasurePath(liftPath, out length, out vertical, out steepness);
+
+            Lift lift;
+            string error;
+            if (Sim.TryBuildLift(LiftKind.Chair4, basePoint.x, basePoint.z, summit.x, summit.z, length, vertical, true, out lift, out error))
+                Visuals.AddLift(lift);
+            else
+                Debug.LogWarning("Could not seed the starting lift: " + error);
+
+            SeedRun(summit, new Vector3(AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? 10f : summit.x - 6f, 0f, 180f), 1);
+            SeedRun(summit, new Vector3(AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? -65f : summit.x + 92f, 0f, 175f), 2);
+            Sim.RefreshServedRuns();
+        }
+
+        private void SeedRun(Vector3 top, Vector3 bottom, int index)
+        {
+            bottom.y = 0f;
+            List<Vector3> path = Visuals.BuildPath(top, bottom);
+            float length, vertical, steepness;
+            ResortVisuals.MeasurePath(path, out length, out vertical, out steepness);
+            if (vertical < 30f)
+            {
+                Debug.LogWarning("Seed run " + index + " was too flat (" + vertical.ToString("0") + " m vertical).");
+                return;
+            }
+            Run run;
+            string error;
+            if (Sim.TryBuildRun(top.x, top.z, bottom.x, bottom.z, length, vertical, steepness, true, out run, out error))
+                Visuals.AddRun(run);
+            else
+                Debug.LogWarning("Could not seed run " + index + ": " + error);
+        }
+
+        private static Vector3 FindSummit(Vector3 near, float radius)
+        {
+            Vector3 best = near;
+            float bestHeight = -1f;
+            for (float x = near.x - radius; x <= near.x + radius; x += 10f)
+            {
+                for (float z = near.z - radius; z <= near.z + radius; z += 10f)
+                {
+                    float height = AlpineTerrain.SampleHeight(x, z);
+                    float slope = AlpineTerrain.SlopeDegrees(x, z);
+                    float score = height - slope * 1.2f;
+                    if (score > bestHeight)
+                    {
+                        bestHeight = score;
+                        best = new Vector3(x, height, z);
+                    }
+                }
+            }
+            return best;
+        }
+
+        // ---- Game loop -------------------------------------------------------
+
+        public void AdvanceDay()
+        {
+            DayProgress = 0f;
+            bool wasSeasonClosed = Sim.SeasonComplete;
+            Sim.Tick();
+            Visuals.SyncResort(Sim, false);
+            Terrain.SetSeasonalSnowCoverage((float)Sim.SeasonalSnowCoverage);
+            Visuals.SetSeasonalState((float)Sim.SeasonalSnowCoverage);
+            ApplyWeatherLook();
+            SaveCurrentSlot();
+            if (!string.IsNullOrEmpty(Sim.Message))
+                SetStatus(Sim.Message, 8f);
+            if (Sim.Bankruptcy)
+                SetStatus("Bankrupt. The bank has taken the mountain.", 999f);
+            if (!wasSeasonClosed && Sim.SeasonComplete)
+                SetStatus("Winter operations closed. The calendar continues into the off-season.", 8f);
+            if (Sim.SeasonReviewPending)
+                SetStatus("Season review ready. Your next challenge is on the mountain briefing.", 999f);
+        }
+
+        public void CloseSeasonImmediately()
+        {
+            if (Sim == null || !Sim.CloseWinterOperations())
+                return;
+            DayProgress = 0f;
+            Visuals.SyncResort(Sim, false);
+            SetStatus(Sim.Message, 8f);
+            SaveCurrentSlot();
+        }
+
+        public void BeginNextSeason()
+        {
+            if (!Sim.StartNextSeason())
+                return;
+            DayProgress = 0f;
+            Paused = false;
+            Visuals.SyncResort(Sim, false);
+            ApplyWeatherLook();
+            SetStatus(Sim.Message, 8f);
+            SaveCurrentSlot();
+        }
+
+        private void ReadGlobalInput()
+        {
+            if (MenuOpen)
+                return;
+#if ENABLE_INPUT_SYSTEM
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard == null)
+                return;
+            if (Hud != null && Hud.IsTyping)
+                return;
+            bool overUi = Hud != null && Hud.PointerOverUi;
+
+            if (keyboard.spaceKey.wasPressedThisFrame && !overUi && !(Skier != null && Skier.Active))
+                TogglePause();
+            if (keyboard.digit1Key.wasPressedThisFrame)
+                SetSpeed(0);
+            if (keyboard.digit2Key.wasPressedThisFrame)
+                SetSpeed(1);
+            if (keyboard.digit3Key.wasPressedThisFrame)
+                SetSpeed(2);
+            if (keyboard.digit4Key.wasPressedThisFrame)
+                SetSpeed(3);
+            if (keyboard.fKey.wasPressedThisFrame)
+            {
+                if (Skier != null && Skier.Active)
+                    ExitSkiMode();
+                else
+                    EnterSkiMode();
+            }
+            if (keyboard.escapeKey.wasPressedThisFrame)
+            {
+                if (Skier != null && Skier.Active)
+                    ExitSkiMode();
+                else
+                    CancelTool();
+            }
+            if (Tool == BuildTool.SnowCannon)
+            {
+                if (keyboard.qKey.wasPressedThisFrame)
+                    RotateSnowCannon(-15f);
+                if (keyboard.eKey.wasPressedThisFrame)
+                    RotateSnowCannon(15f);
+            }
+            if (keyboard.nKey.wasPressedThisFrame && !Paused)
+                AdvanceDay();
+#else
+            if (Tool == BuildTool.SnowCannon)
+            {
+                if (Input.GetKeyDown(KeyCode.Q)) RotateSnowCannon(-15f);
+                if (Input.GetKeyDown(KeyCode.E)) RotateSnowCannon(15f);
+            }
+#endif
+        }
+
+        public void SetSpeed(int index)
+        {
+            switch (index)
+            {
+                case 0:
+                    Speed = 1f;
+                    Paused = false;
+                    break;
+                case 1:
+                    Speed = 2f;
+                    Paused = false;
+                    break;
+                case 2:
+                    Speed = 4f;
+                    Paused = false;
+                    break;
+                default:
+                    Paused = true;
+                    break;
+            }
+        }
+
+        public void TogglePause()
+        {
+            Paused = !Paused;
+        }
+
+        public void SetStatus(string message, float seconds)
+        {
+            Status = message;
+            StatusUntil = Time.unscaledTime + seconds;
+        }
+
+        public bool StatusVisible
+        {
+            get { return !string.IsNullOrEmpty(Status) && Time.unscaledTime < StatusUntil; }
+        }
+
+        // ---- Weather look ----------------------------------------------------
+
+        private void ApplyWeatherLook()
+        {
+            if (_sun == null || Sim == null)
+                return;
+            WeatherKind weather = Sim.CurrentWeather;
+            SetCloudWeather(weather);
+            float intensity;
+            Color sunColor;
+            switch (weather)
+            {
+                case WeatherKind.Clear:
+                    intensity = 1.02f;
+                    sunColor = new Color(0.98f, 0.99f, 1f);
+                    break;
+                case WeatherKind.Flurries:
+                    intensity = 0.78f;
+                    sunColor = new Color(0.92f, 0.94f, 1f);
+                    break;
+                case WeatherKind.PowderDump:
+                    intensity = 0.62f;
+                    sunColor = new Color(0.88f, 0.92f, 1f);
+                    break;
+                case WeatherKind.Overcast:
+                    intensity = 0.66f;
+                    sunColor = new Color(0.86f, 0.9f, 0.98f);
+                    break;
+                case WeatherKind.WarmSpell:
+                    intensity = 0.96f;
+                    // Warm air changes the weather, while snow remains visually white.
+                    sunColor = new Color(0.96f, 0.97f, 1f);
+                    break;
+                case WeatherKind.Storm:
+                    intensity = 0.4f;
+                    sunColor = new Color(0.75f, 0.8f, 0.92f);
+                    break;
+                default:
+                    intensity = 0.55f;
+                    sunColor = new Color(0.8f, 0.85f, 0.9f);
+                    break;
+            }
+            _targetSunIntensity = intensity;
+            _targetSunColor = sunColor;
+
+            float fogStart;
+            float fogEnd;
+            switch (weather)
+            {
+                case WeatherKind.Storm:
+                    fogStart = 60f;
+                    fogEnd = 700f;
+                    break;
+                case WeatherKind.Rain:
+                    fogStart = 120f;
+                    fogEnd = 1100f;
+                    break;
+                case WeatherKind.PowderDump:
+                    fogStart = 300f;
+                    fogEnd = 2000f;
+                    break;
+                case WeatherKind.Flurries:
+                    fogStart = 450f;
+                    fogEnd = 2400f;
+                    break;
+                case WeatherKind.Overcast:
+                    fogStart = 600f;
+                    fogEnd = 2800f;
+                    break;
+                default:
+                    fogStart = 700f;
+                    fogEnd = 2900f;
+                    break;
+            }
+            _targetFogStart = fogStart;
+            _targetFogEnd = fogEnd;
+            _targetFogColor = weather == WeatherKind.Storm
+                ? new Color(0.74f, 0.78f, 0.85f)
+                : new Color(0.75f, 0.82f, 0.92f);
+
+            _targetAmbientSky = weather == WeatherKind.Storm || weather == WeatherKind.PowderDump
+                ? new Color(0.48f, 0.56f, 0.68f) : new Color(0.54f, 0.66f, 0.84f);
+            _targetAmbientEquator = weather == WeatherKind.Storm
+                ? new Color(0.46f, 0.51f, 0.61f) : new Color(0.55f, 0.62f, 0.72f);
+            _targetAmbientGround = weather == WeatherKind.Storm
+                ? new Color(0.27f, 0.31f, 0.39f) : new Color(0.33f, 0.39f, 0.48f);
+            if (!_weatherLookInitialized)
+            {
+                _sun.color = _targetSunColor;
+                _sun.intensity = _targetSunIntensity;
+                RenderSettings.fogStartDistance = _targetFogStart;
+                RenderSettings.fogEndDistance = _targetFogEnd;
+                RenderSettings.fogColor = _targetFogColor;
+                RenderSettings.ambientSkyColor = _targetAmbientSky;
+                RenderSettings.ambientEquatorColor = _targetAmbientEquator;
+                RenderSettings.ambientGroundColor = _targetAmbientGround;
+                _weatherLookInitialized = true;
+            }
+
+            if (_snowfall != null)
+            {
+                ParticleSystem.EmissionModule emission = _snowfall.emission;
+                switch (weather)
+                {
+                    case WeatherKind.PowderDump:
+                        emission.rateOverTime = 2600f * SnowParticleScale;
+                        break;
+                    case WeatherKind.Flurries:
+                        emission.rateOverTime = 900f * SnowParticleScale;
+                        break;
+                    case WeatherKind.Storm:
+                        emission.rateOverTime = 3200f * SnowParticleScale;
+                        break;
+                    case WeatherKind.Overcast:
+                        emission.rateOverTime = 160f * SnowParticleScale;
+                        break;
+                    default:
+                        emission.rateOverTime = 0f;
+                        break;
+                }
+            }
+        }
+
+        private void BlendWeatherLook(float deltaTime)
+        {
+            if (!_weatherLookInitialized || _sun == null)
+                return;
+            float blend = 1f - Mathf.Exp(-Mathf.Max(0f, deltaTime) * 0.42f);
+            float phase = Mathf.Repeat(_visualClockSeconds / VisualDayDurationSeconds, 1f);
+            float daylight = Mathf.Sin(phase * Mathf.PI);
+            float twilight = 1f - daylight;
+            float elevation = Mathf.Lerp(13f, 57f, daylight);
+            _sun.transform.rotation = Quaternion.Euler(elevation, 58f + phase * 244f, 0f);
+            Color alpineDawn = new Color(1f, 0.94f, 0.85f);
+            Color dawnSky = new Color(0.73f, 0.61f, 0.58f);
+            Color dawnGround = new Color(0.43f, 0.39f, 0.43f);
+            _sun.color = Color.Lerp(_sun.color, Color.Lerp(_targetSunColor, alpineDawn, twilight * 0.2f), blend);
+            _sun.intensity = Mathf.Lerp(_sun.intensity, _targetSunIntensity * (0.9f + 0.1f * daylight), blend);
+            RenderSettings.fogStartDistance = Mathf.Lerp(RenderSettings.fogStartDistance, _targetFogStart, blend);
+            RenderSettings.fogEndDistance = Mathf.Lerp(RenderSettings.fogEndDistance, _targetFogEnd, blend);
+            RenderSettings.fogColor = Color.Lerp(RenderSettings.fogColor, Color.Lerp(_targetFogColor, dawnSky, twilight * 0.08f), blend);
+            RenderSettings.ambientSkyColor = Color.Lerp(RenderSettings.ambientSkyColor, Color.Lerp(_targetAmbientSky, dawnSky, twilight * 0.18f), blend);
+            RenderSettings.ambientEquatorColor = Color.Lerp(RenderSettings.ambientEquatorColor, Color.Lerp(_targetAmbientEquator, dawnSky, twilight * 0.1f), blend);
+            RenderSettings.ambientGroundColor = Color.Lerp(RenderSettings.ambientGroundColor, Color.Lerp(_targetAmbientGround, dawnGround, twilight * 0.09f), blend);
+            _cloudOpacity = Mathf.Lerp(_cloudOpacity, _targetCloudOpacity, blend);
+            if (_cloudMaterial != null)
+            {
+                Color cloudTint = new Color(0.79f, 0.86f, 0.96f, _cloudOpacity);
+                if (_cloudMaterial.HasProperty("_BaseColor")) _cloudMaterial.SetColor("_BaseColor", cloudTint);
+                if (_cloudMaterial.HasProperty("_Color")) _cloudMaterial.SetColor("_Color", cloudTint);
+            }
+        }
+
+        // ---- Build tools -----------------------------------------------------
+
+        public void ArmRunTool()
+        {
+            Tool = BuildTool.Run;
+            HasFirstPoint = false;
+            AwaitingBuildConfirmation = false;
+            PendingWarning = "";
+            SetStatus("Click the TOP of the new run on the mountain.", 8f);
+        }
+
+        public void ArmLiftTool(LiftKind kind)
+        {
+            Tool = BuildTool.Lift;
+            ToolLiftKind = kind;
+            HasFirstPoint = false;
+            AwaitingBuildConfirmation = false;
+            PendingWarning = "";
+            PendingCost = 0f;
+            SetStatus("Click the BASE (lower terminal), then the TOP (higher terminal) for your " + LiftSpec.Get(kind).Name + ".", 8f);
+        }
+
+        public void ArmSnowCannonTool()
+        {
+            ArmSnowCannonTool(SnowGunType.Lance);
+        }
+
+        public void ArmSnowCannonTool(SnowGunType type)
+        {
+            if (!Sim.Tech.CanBuildSnowGun(type))
+            {
+                SetStatus(type == SnowGunType.Lance && Sim.Tech.SnowmakingUnlocked
+                    ? "Research Snow Lances in the Research tab before placing a lance."
+                    : "Research Snow Cannons in the Research tab before placing a fan gun.", 6f);
+                return;
+            }
+            Tool = BuildTool.SnowCannon;
+            ToolSnowGunType = type;
+            HasFirstPoint = false;
+            AwaitingBuildConfirmation = false;
+            SnowCannonYaw = 0f;
+            SnowGunSpec spec = SnowGunSpec.Get(type);
+            PendingCost = (float)spec.BuildCost;
+            PendingWarning = Sim.Cash < spec.BuildCost ? "Not enough cash for a " + spec.Name.ToLowerInvariant() + "." : "";
+            SetStatus("Place the " + spec.Name.ToLowerInvariant() + ". Q/E rotates it 15°. Preview coverage and cost before confirming.", 8f);
+        }
+
+        public bool SelectSnowGunType(SnowGunType type)
+        {
+            if (!Sim.Tech.CanBuildSnowGun(type))
+            {
+                SetStatus(type == SnowGunType.Lance
+                    ? "Research Snow Lances before selecting this machine."
+                    : "Research Snow Cannons before selecting a fan gun.", 5f);
+                return false;
+            }
+            ToolSnowGunType = type;
+            if (Tool == BuildTool.SnowCannon)
+            {
+                SnowGunSpec spec = SnowGunSpec.Get(type);
+                PendingCost = (float)spec.BuildCost;
+                PendingWarning = Sim.Cash < spec.BuildCost ? "Not enough cash for a " + spec.Name.ToLowerInvariant() + "." : "";
+            }
+            return true;
+        }
+
+        public void RotateSnowCannon(float degrees)
+        {
+            if (Tool != BuildTool.SnowCannon)
+                return;
+            SnowCannonYaw = Mathf.Repeat(SnowCannonYaw + degrees, 360f);
+            if (_snowLancePreview != null)
+                _snowLancePreview.transform.rotation = Quaternion.Euler(0f, SnowCannonYaw, 0f);
+            if (_snowFanPreview != null)
+                _snowFanPreview.transform.rotation = Quaternion.Euler(0f, SnowCannonYaw, 0f);
+        }
+
+        public void CancelTool()
+        {
+            Tool = BuildTool.None;
+            HasFirstPoint = false;
+            AwaitingBuildConfirmation = false;
+            PendingWarning = "";
+            PendingCost = 0f;
+            if (_previewLine != null)
+                _previewLine.positionCount = 0;
+            if (_firstMarker != null)
+                _firstMarker.SetActive(false);
+            if (_cursorMarker != null)
+                _cursorMarker.SetActive(false);
+            if (_snowLancePreview != null)
+                _snowLancePreview.SetActive(false);
+            if (_snowFanPreview != null)
+                _snowFanPreview.SetActive(false);
+        }
+
+        private void UpdateBuildPreview()
+        {
+            if (Tool == BuildTool.None)
+            {
+                if (_cursorMarker != null)
+                    _cursorMarker.SetActive(false);
+                if (_snowLancePreview != null)
+                    _snowLancePreview.SetActive(false);
+                if (_snowFanPreview != null)
+                    _snowFanPreview.SetActive(false);
+                return;
+            }
+
+            CursorOnTerrain = TryGetCursorPoint(out CursorPoint);
+            if (AwaitingBuildConfirmation)
+            {
+                CursorPoint = PendingSecondPoint;
+                CursorOnTerrain = true;
+            }
+
+            if (CursorOnTerrain)
+            {
+                _cursorMarker.SetActive(Tool != BuildTool.SnowCannon);
+                _cursorMarker.transform.position = CursorPoint;
+            }
+            else
+            {
+                _cursorMarker.SetActive(false);
+            }
+
+            if (_firstMarker != null)
+            {
+                _firstMarker.SetActive(HasFirstPoint);
+                if (HasFirstPoint)
+                    _firstMarker.transform.position = FirstPoint;
+            }
+
+            if (Tool == BuildTool.SnowCannon)
+            {
+                SnowGunSpec spec = SnowGunSpec.Get(ToolSnowGunType);
+                PendingCost = (float)spec.BuildCost;
+                string placementWarning;
+                PendingWarning = !CursorOnTerrain ? "Place the preview on the mountain."
+                    : Sim.CanPlaceSnowCannon(CursorPoint.x, CursorPoint.z, ToolSnowGunType, false, out placementWarning) ? ""
+                    : placementWarning;
+                _previewLine.positionCount = 0;
+                Material cannonPreview = PendingWarning.Length == 0 ? _previewGood : _previewBad;
+                _snowLancePreview.SetActive(CursorOnTerrain && ToolSnowGunType == SnowGunType.Lance);
+                _snowFanPreview.SetActive(CursorOnTerrain && ToolSnowGunType == SnowGunType.FanGun);
+                if (CursorOnTerrain)
+                {
+                    GameObject activePreview = ToolSnowGunType == SnowGunType.FanGun ? _snowFanPreview : _snowLancePreview;
+                    activePreview.transform.position = CursorPoint;
+                    activePreview.transform.rotation = Quaternion.Euler(0f, SnowCannonYaw, 0f);
+                    if (ToolSnowGunType == SnowGunType.FanGun) SetFanPreviewMaterial(cannonPreview);
+                    else SetLancePreviewMaterial(cannonPreview);
+                }
+                if (CursorOnTerrain && !AwaitingBuildConfirmation && WasPrimaryClicked() && !IsPointerOverUiNow())
+                {
+                    PendingSecondPoint = CursorPoint;
+                    AwaitingBuildConfirmation = true;
+                    SetStatus(SnowGunSpec.Get(ToolSnowGunType).Name + " preview ready. Review its cost, then confirm or cancel.", 8f);
+                }
+                return;
+            }
+
+            if (HasFirstPoint && CursorOnTerrain)
+            {
+                bool liftTool = Tool == BuildTool.Lift;
+                List<Vector3> path = liftTool
+                    ? ResortVisuals.BuildLiftCable(FirstPoint, CursorPoint, 24)
+                    : Visuals.BuildPath(FirstPoint, CursorPoint, 18);
+                _previewLine.positionCount = path.Count;
+                _previewLine.SetPositions(path.ToArray());
+
+                float length, vertical, steepness;
+                if (liftTool)
+                    ResortVisuals.MeasureLiftLine(FirstPoint, CursorPoint, out length, out vertical, out steepness);
+                else
+                    ResortVisuals.MeasurePath(path, out length, out vertical, out steepness);
+                if (Tool == BuildTool.Run)
+                {
+                    PendingCost = (float)(length * 24.0 + vertical * 42.0 + 8000.0);
+                    PendingWarning = !PathInsidePlayableSlope(path) ? "Keep the run on the marked skiable mountain face."
+                        : vertical < 18f
+                        ? "Too flat: needs 18 m of vertical drop."
+                        : length < 90f ? "Too short: needs 90 m of length." : "";
+                }
+                else
+                {
+                    PendingCost = (float)LiftSpec.Get(ToolLiftKind).BuildCost(length);
+                    List<Vector3> groundRoute = Visuals.BuildLiftRoute(FirstPoint, CursorPoint, 24);
+                    float rise = vertical;
+                    PendingWarning = !PathInsidePlayableSlope(groundRoute) ? "Keep both terminals and the full lift line inside the skiable mountain boundary."
+                        : length < 120f ? "Too short: a lift line needs at least 120 m. Move the terminals farther apart."
+                        : rise < 25f ? "The upper terminal must be at least 25 m above the base. Move the base lower or summit higher."
+                        : !Sim.Tech.CanBuildLift(ToolLiftKind) ? LiftSpec.Get(ToolLiftKind).Name + " needs research in the Research tab."
+                        : "";
+                }
+
+                if (PendingWarning.Length == 0 && PendingCost > Sim.Cash)
+                    PendingWarning = "Not enough cash for this construction.";
+
+                bool affordable = PendingCost <= Sim.Cash && PendingWarning.Length == 0;
+                Material material = affordable ? _previewGood : _previewBad;
+                _previewLine.material = material;
+                _firstMarker.GetComponent<MeshRenderer>().sharedMaterial = material;
+                _cursorMarker.GetComponent<MeshRenderer>().sharedMaterial = material;
+            }
+            else
+            {
+                _previewLine.positionCount = 0;
+            }
+
+            if (CursorOnTerrain && !AwaitingBuildConfirmation && WasPrimaryClicked() && !IsPointerOverUiNow())
+            {
+                if (!HasFirstPoint)
+                {
+                    FirstPoint = CursorPoint;
+                    HasFirstPoint = true;
+                    SetStatus(Tool == BuildTool.Run ? "Now click the BOTTOM of the run." : "Now click the TOP station.", 8f);
+                }
+                else
+                {
+                    PendingSecondPoint = CursorPoint;
+                    AwaitingBuildConfirmation = true;
+                    SetStatus("Route preview ready. Review cost and access, then confirm or cancel.", 8f);
+                }
+            }
+        }
+
+        public void AdjustPendingRoute()
+        {
+            if (!AwaitingBuildConfirmation || Tool == BuildTool.None)
+                return;
+            AwaitingBuildConfirmation = false;
+            PendingWarning = "";
+            SetStatus(Tool == BuildTool.Lift
+                ? "Choose a new TOP terminal. Your selected base stays in place."
+                : "Move the preview and choose a new endpoint.", 6f);
+        }
+
+        public void ConfirmPendingBuild()
+        {
+            if (!AwaitingBuildConfirmation || Tool == BuildTool.None)
+                return;
+            if (!string.IsNullOrEmpty(PendingWarning))
+            {
+                SetStatus(PendingWarning, 6f);
+                return;
+            }
+            CommitBuild(PendingSecondPoint);
+        }
+
+        private bool WasPrimaryClicked()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
+#else
+            return Input.GetMouseButtonDown(0);
+#endif
+        }
+
+        private bool TryGetCursorPoint(out Vector3 point)
+        {
+            point = Vector3.zero;
+            Vector2 screen;
+#if ENABLE_INPUT_SYSTEM
+            if (Mouse.current == null)
+                return false;
+            screen = Mouse.current.position.ReadValue();
+#else
+            screen = Input.mousePosition;
+#endif
+            if (GameCamera == null)
+                return false;
+            if (!GameCamera.pixelRect.Contains(screen))
+                return false;
+            Ray ray = GameCamera.ScreenPointToRay(screen);
+            Collider surface = Terrain != null ? Terrain.SurfaceCollider : null;
+            if (surface != null && surface.enabled && surface.Raycast(ray, out RaycastHit terrainHit, 5000f))
+            {
+                point = terrainHit.point;
+                point.y = AlpineTerrain.SampleHeight(point.x, point.z);
+                return true;
+            }
+            return false;
+        }
+
+        private bool IsPointerOverUiNow()
+        {
+            if (Hud == null)
+                return false;
+#if ENABLE_INPUT_SYSTEM
+            if (Mouse.current == null)
+                return false;
+            Vector2 screen = Mouse.current.position.ReadValue();
+#else
+            Vector2 screen = Input.mousePosition;
+#endif
+            return Hud.IsPointerOverUiAt(screen);
+        }
+
+        private void CommitBuild(Vector3 second)
+        {
+            float length, vertical, steepness;
+            List<Vector3> path = Tool == BuildTool.Lift
+                ? Visuals.BuildLiftRoute(FirstPoint, second, 24)
+                : Visuals.BuildPath(FirstPoint, second);
+            if (Tool != BuildTool.SnowCannon && !PathInsidePlayableSlope(path))
+            {
+                SetStatus("That route leaves the playable ski face. Choose points inside the mountain boundary.", 6f);
+                return;
+            }
+            if (Tool == BuildTool.Lift)
+                ResortVisuals.MeasureLiftLine(FirstPoint, second, out length, out vertical, out steepness);
+            else
+                ResortVisuals.MeasurePath(path, out length, out vertical, out steepness);
+
+            string error;
+            if (Tool == BuildTool.Run)
+            {
+                Run run;
+                if (!Sim.TryBuildRun(FirstPoint.x, FirstPoint.z, second.x, second.z, length, vertical, steepness, false, out run, out error))
+                {
+                    SetStatus(error, 6f);
+                    return;
+                }
+                Visuals.AddRun(run);
+                Visuals.SyncResort(Sim, true);
+                Sim.RefreshServedRuns();
+                SelectedRunId = run.Id;
+                SetStatus(run.Served
+                    ? "Opened " + run.Name + " (" + run.DifficultyLabel + "). Your existing lift serves it; trail variety and guest capacity improved."
+                    : "Opened " + run.Name + ", but it is not lift-served yet. Place a lift top within 140 m of its summit.", 8f);
+            }
+            else if (Tool == BuildTool.Lift)
+            {
+                Lift lift;
+                if (!Sim.TryBuildLift(ToolLiftKind, FirstPoint.x, FirstPoint.z, second.x, second.z, length, vertical, false, out lift, out error))
+                {
+                    SetStatus(error, 6f);
+                    return;
+                }
+                try
+                {
+                    Visuals.AddLift(lift);
+                    Visuals.SyncResort(Sim, false);
+                    Sim.RefreshServedRuns();
+                    int reachedRuns = 0;
+                    for (int i = 0; i < Sim.Runs.Count; i++)
+                        if (Sim.Runs[i].IsOpen && Sim.Runs[i].Served) reachedRuns++;
+                    SetStatus("Built " + lift.Name + ". It now serves " + reachedRuns + " open trail(s) and adds about " +
+                        Mathf.RoundToInt((float)(lift.RidersPerHour * 7.0 * 0.62 * Sim.StaffingRatio)).ToString("N0") + " daily seats. Upkeep " +
+                        LoanBook.FormatMoney(lift.DailyUpkeep) + "/day.", 8f);
+                }
+                catch (Exception exception)
+                {
+                    Visuals.RemoveLift(lift.Id);
+                    Sim.RollbackLiftBuild(lift.Id);
+                    Debug.LogException(exception);
+                    SetStatus("Lift visuals could not be finished. Construction was cancelled and the full cost refunded.", 8f);
+                    return;
+                }
+            }
+            else
+            {
+                SnowCannon cannon;
+                if (!Sim.TryBuildSnowCannon(second.x, second.z, ToolSnowGunType, false, out cannon, out error))
+                {
+                    SetStatus(error, 6f);
+                    return;
+                }
+                cannon.Yaw = SnowCannonYaw;
+                cannon.ElevationM = AlpineTerrain.SampleHeight(cannon.X, cannon.Z) *
+                    (AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? AlpineTerrain.StrattonWorldToMeters : 1f);
+                Visuals.AddSnowCannon(cannon);
+                SetStatus(SnowGunSpec.Get(ToolSnowGunType).Name + " installed for " + LoanBook.FormatMoney(SnowGunSpec.Get(ToolSnowGunType).BuildCost) + ".", 6f);
+                AwaitingBuildConfirmation = false;
+            }
+
+            if (SnowCoverageOverlay && Visuals != null)
+                Visuals.SetSnowCoverageOverlay(true, Sim);
+            if (Tool != BuildTool.SnowCannon)
+                CancelTool();
+        }
+
+        private static bool PathInsidePlayableSlope(List<Vector3> path)
+        {
+            for (int i = 0; i < path.Count; i++)
+                if (!AlpineTerrain.IsOnPlayableSlope(path[i].x, path[i].z))
+                    return false;
+            return true;
+        }
+
+        // ---- Ski mode --------------------------------------------------------
+
+        public void EnterSkiMode()
+        {
+            if (Skier == null || Sim == null)
+                return;
+            Run chosen = null;
+            if (SelectedRunId >= 0)
+                chosen = Sim.FindRun(SelectedRunId);
+            if (chosen == null || !chosen.IsOpen || !chosen.Served || chosen.SnowQuality < 25.0)
+            {
+                for (int i = 0; i < Sim.Runs.Count; i++)
+                {
+                    Run run = Sim.Runs[i];
+                    if (run.IsOpen && run.Served && run.SnowQuality >= 25.0)
+                    {
+                        chosen = run;
+                        break;
+                    }
+                }
+            }
+            if (chosen == null)
+            {
+                SetStatus("No open, lift-served run to ski. Build a lift that reaches a run.", 7f);
+                return;
+            }
+
+            List<Vector3> path;
+            if (!Visuals.TryGetRunPath(chosen.Id, out path))
+            {
+                SetStatus("That run is not drawn yet.", 5f);
+                return;
+            }
+
+            CancelTool();
+            SelectedRunId = chosen.Id;
+            Paused = true;
+            Orbit.enabled = false;
+            Orbit.ScreenShift = 0f;
+            Vector3 bottom = new Vector3(chosen.BottomX, 0f, chosen.BottomZ);
+            Skier.Launch(path, bottom);
+            Hud.SkiMode = true;
+            SetStatus("Skiing " + chosen.Name + ". A/D to turn, W to tuck, S to brake, Space to jump, F to exit.", 6f);
+        }
+
+        public void ExitSkiMode()
+        {
+            if (Skier == null)
+                return;
+            Skier.Stop();
+            Orbit.enabled = true;
+            Orbit.ScreenShift = 0.3f;
+            Orbit.Snap();
+            Paused = false;
+            if (Hud != null)
+                Hud.SkiMode = false;
+        }
+
+        private void OnSkiRunCompleted()
+        {
+            string result = Skier.Result;
+            ExitSkiMode();
+            if (!string.IsNullOrEmpty(result))
+                SetStatus(result, 8f);
+        }
+    }
+}

@@ -1,0 +1,213 @@
+using NUnit.Framework;
+using AlpineResort.Sim;
+
+namespace AlpineResort.Tests
+{
+    public sealed class ResortSimTests
+    {
+        private static ResortSim NewResort(bool addThirdRun = false)
+        {
+            var sim = new ResortSim(20261201);
+            Assert.That(sim.TryBuildLift(LiftKind.Chair4, 10f, 180f, -318f, -347f,
+                1100, 152, true, out _, out string error), Is.True, error);
+            Assert.That(sim.TryBuildRun(-318f, -347f, 10f, 180f, 1120, 152, 22,
+                true, out _, out error), Is.True, error);
+            Assert.That(sim.TryBuildRun(-318f, -347f, -65f, 175f, 1050, 152, 20,
+                true, out _, out error), Is.True, error);
+            if (addThirdRun)
+            {
+                Assert.That(sim.TryBuildRun(-318f, -347f, -95f, 160f, 980, 152, 12,
+                    false, out _, out error), Is.True, error);
+            }
+            sim.RefreshServedRuns();
+            return sim;
+        }
+
+        [Test]
+        public void DailyReportExplainsVisitorGroupsAndNextAction()
+        {
+            var sim = NewResort();
+            sim.Tick();
+
+            Assert.That(sim.Last.Headline, Is.Not.Empty);
+            Assert.That(sim.Last.VisitorMix, Does.Contain("Beginners"));
+            Assert.That(sim.Last.VisitorMix, Does.Contain("Families"));
+            Assert.That(sim.Last.VisitorMix, Does.Contain("Experts"));
+            Assert.That(sim.Last.GuestFeedback, Is.Not.Empty);
+            Assert.That(sim.Last.NextAction, Is.Not.Empty);
+            Assert.That(sim.Last.RunsServed, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ScheduledEventHasAdvanceNoticeAndReadableOutcome()
+        {
+            var sim = NewResort();
+            while (sim.DaysUntilUpcomingEvent > 1)
+                sim.Tick();
+
+            Assert.That(sim.UpcomingEventName, Is.Not.Empty);
+            sim.Tick();
+
+            Assert.That(sim.Last.EventName, Is.Not.Empty);
+            Assert.That(sim.Last.EventEffect, Is.Not.Empty);
+            Assert.That(sim.Last.EventAdvice, Is.Not.Empty);
+        }
+
+        [Test]
+        public void BuiltRunIsLiftServedAndCompletesOpeningChallenge()
+        {
+            var sim = NewResort();
+            Assert.That(sim.TryBuildRun(-318f, -347f, -95f, 160f, 980, 152, 12,
+                false, out Run run, out string error), Is.True, error);
+            sim.RefreshServedRuns();
+
+            Assert.That(run.Served, Is.True);
+            Assert.That(sim.SkiableRuns, Is.EqualTo(3));
+            Assert.That(sim.CurrentChallengeComplete, Is.True);
+            Assert.That(sim.SeasonRunsBuilt, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DownhillLiftIsRejectedWithoutChargingOrCreatingEquipment()
+        {
+            var sim = NewResort();
+            double cashBefore = sim.Cash;
+            int liftsBefore = sim.Lifts.Count;
+
+            bool built = sim.TryBuildLift(LiftKind.Chair2, 10f, 180f, -318f, -347f,
+                1200.0, -152.0, false, out _, out string error);
+
+            Assert.That(built, Is.False);
+            Assert.That(error, Does.Contain("above"));
+            Assert.That(sim.Cash, Is.EqualTo(cashBefore));
+            Assert.That(sim.Lifts.Count, Is.EqualTo(liftsBefore));
+        }
+
+        [Test]
+        public void FailedLiftVisualTransactionCanRefundFullConstructionCost()
+        {
+            var sim = NewResort();
+            double cashBefore = sim.Cash;
+            bool built = sim.TryBuildLift(LiftKind.Chair2, 10f, 180f, -318f, -347f,
+                1200.0, 152.0, false, out Lift lift, out string error);
+            Assert.That(built, Is.True, error);
+            Assert.That(sim.Cash, Is.LessThan(cashBefore));
+
+            Assert.That(sim.RollbackLiftBuild(lift.Id), Is.True);
+            Assert.That(sim.Cash, Is.EqualTo(cashBefore).Within(0.01));
+            Assert.That(sim.Lifts.Exists(item => item.Id == lift.Id), Is.False);
+        }
+
+        [Test]
+        public void SnowGunResearchUnlocksOnlyItsPromisedMachineTypes()
+        {
+            var tech = new TechTree();
+            Assert.That(tech.CanBuildSnowGun(SnowGunType.FanGun), Is.False);
+            tech.Unlock("snowmaking");
+            Assert.That(tech.CanBuildSnowGun(SnowGunType.FanGun), Is.True);
+            Assert.That(tech.CanBuildSnowGun(SnowGunType.Lance), Is.False);
+            tech.Unlock("snow_lances");
+            Assert.That(tech.CanBuildSnowGun(SnowGunType.Lance), Is.True);
+            tech.Unlock("high_pressure_fans");
+            Assert.That(tech.SnowmakingQualityGain, Is.EqualTo(24.0));
+            Assert.That(tech.SnowmakingCostMultiplier, Is.EqualTo(1.25));
+        }
+
+        [Test]
+        public void LancePlacementCannotBypassItsResearchUnlock()
+        {
+            var sim = NewResort();
+            sim.Tech.Unlock("snowmaking");
+            double cashBefore = sim.Cash;
+
+            bool built = sim.TryBuildSnowCannon(10f, 180f, SnowGunType.Lance, false, out _, out string error);
+
+            Assert.That(built, Is.False);
+            Assert.That(error, Does.Contain("Snow Lances"));
+            Assert.That(sim.Cash, Is.EqualTo(cashBefore));
+            Assert.That(sim.SnowCannons, Is.Empty);
+        }
+
+        [Test]
+        public void LoanPreviewBonusesMatchTreasuryResearch()
+        {
+            var sim = new ResortSim(74);
+            Bank bank = sim.Loans.Banks[0];
+            double rateBefore = sim.Loans.RateFor(bank);
+            double limitBefore = sim.Loans.MaxBorrowFor(bank);
+            sim.Tech.Unlock("treasury");
+            Assert.That(sim.Loans.RateFor(bank, sim.Tech.InterestDiscount), Is.EqualTo(rateBefore - 1.25).Within(0.001));
+            Assert.That(sim.Loans.MaxBorrowFor(bank, sim.Tech.CreditLimitBonus), Is.GreaterThan(limitBefore));
+        }
+
+        [Test]
+        public void LoanInterestIsChargedExactlyOnceInDailyCashFlow()
+        {
+            var sim = NewResort();
+            Assert.That(sim.TryBorrow(0, 100000, 180, out string error), Is.True, error);
+            double before = sim.Cash;
+            sim.Tick();
+
+            Assert.That(sim.Cash, Is.EqualTo(before + sim.Last.Net).Within(0.02));
+            Assert.That(sim.Last.InterestCost, Is.GreaterThan(0));
+        }
+
+        [Test]
+        public void ClosedResortHasNoDailyCashLossOrDebtAccrual()
+        {
+            var sim = NewResort();
+            Assert.That(sim.TryBorrow(0, 100000, 180, out string error), Is.True, error);
+            Assert.That(sim.CloseWinterOperations(), Is.True);
+            double cashAtClose = sim.Cash;
+            double debtAtClose = sim.Loans.TotalDebt;
+            double interestPaidAtClose = sim.Loans.Loans[0].InterestPaid;
+
+            for (int i = 0; i < 35; i++)
+                sim.Tick();
+
+            Assert.That(sim.SeasonComplete, Is.True);
+            Assert.That(sim.Cash, Is.EqualTo(cashAtClose).Within(0.01));
+            Assert.That(sim.Loans.TotalDebt, Is.EqualTo(debtAtClose).Within(0.01));
+            Assert.That(sim.Loans.Loans[0].InterestPaid, Is.EqualTo(interestPaidAtClose).Within(0.01));
+            Assert.That(sim.Last.Net, Is.EqualTo(0.0).Within(0.01));
+            Assert.That(sim.Last.InterestCost, Is.EqualTo(0.0).Within(0.01));
+            Assert.That(sim.Last.PrincipalPaid, Is.EqualTo(0.0).Within(0.01));
+            Assert.That(sim.DailyFixedCosts, Is.EqualTo(0.0));
+            Assert.That(sim.Last.Headline, Does.Contain("cash is protected"));
+        }
+
+        [Test]
+        public void FullSeasonCanBeReviewedSavedAndAdvanced()
+        {
+            var sim = NewResort(addThirdRun: true);
+            bool sawEvent = false;
+            for (int i = 0; i < 370 && !sim.SeasonReviewPending && !sim.Bankruptcy; i++)
+            {
+                sim.Tick();
+                sawEvent |= !string.IsNullOrEmpty(sim.Last.EventName);
+            }
+
+            Assert.That(sim.SeasonReviewPending, Is.True);
+            Assert.That(sim.Bankruptcy, Is.False);
+            Assert.That(sawEvent, Is.True);
+            Assert.That(sim.LastSeasonReview, Does.Contain("CHALLENGE CLEARED"));
+            Assert.That(sim.LastSeasonReview, Does.Contain("NEXT SEASON"));
+
+            var restored = new ResortSim(4);
+            restored.RestoreState(sim.CaptureState());
+            Assert.That(restored.LastSeasonReview, Is.EqualTo(sim.LastSeasonReview));
+            Assert.That(restored.StartNextSeason(), Is.True);
+            Assert.That(restored.SeasonReviewPending, Is.False);
+            Assert.That(restored.CurrentChallengeName, Is.EqualTo("POWDER STEWARD"));
+        }
+
+        [Test]
+        public void OlderSaveWithMissingCollectionsRestoresSafely()
+        {
+            var sim = new ResortSim(5);
+            sim.RestoreState(new ResortSimState { Day = 12, Cash = 250000 });
+            Assert.That(sim.Day, Is.EqualTo(12));
+            Assert.DoesNotThrow(() => sim.Tick());
+        }
+    }
+}

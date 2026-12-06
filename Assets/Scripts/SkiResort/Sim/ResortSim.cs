@@ -1,0 +1,1796 @@
+using System;
+using System.Collections.Generic;
+
+namespace AlpineResort.Sim
+{
+    /// <summary>
+    /// Pure-logic resort tycoon simulation. The Unity layer only supplies terrain geometry
+    /// and renders whatever this object says is true.
+    /// </summary>
+    public sealed class ResortSim
+    {
+        public const double SeasonCloseSnowpackCm = 25.0;
+        public const double StartingCash = 1_250_000.0;
+        public const double StaffDailyWage = 235.0;
+
+        private static readonly string[] RunNames =
+        {
+            "Whitehorn", "North Face", "Corkscrew", "Pine Glade", "Long Shot",
+            "Hangman", "Silver King", "High Noon", "Eagle Ridge", "Slalom Alley",
+            "Powder Bowl", "Ridge Runner", "Sun Bowl", "Gun Barrel", "Lower Meadow"
+        };
+
+        // ---- State -----------------------------------------------------------
+        public double Cash;
+        public double PeakCash;
+        public int Day = 1;
+        public int CalendarDay = 1;
+        public int SeasonsCompleted;
+        public bool Bankruptcy;
+        public bool SeasonComplete;
+        public bool SeasonClosedByPlayer;
+        public bool SeasonReviewPending;
+        public bool SeasonChallengeServedRun;
+        public string LastSeasonReview = "";
+        public double SeasonStartCash;
+        public double SeasonStartReputation;
+        public double SeasonInvestment;
+        public double BestEventNet, WorstEventNet;
+        public int SeasonRunsBuilt, SeasonLiftsBuilt, SeasonCannonsBuilt;
+        public string SeasonBestEvent = "", SeasonWorstEvent = "";
+        public double Reputation = 58.0;
+        public double TicketPrice = 85.0;
+        public double MarketingSpend = 0.0;
+        public int Staff = 14;
+        public int GroomerUnits = 1;
+        public bool SnowmakingEnabled = true;
+        public double SnowpackCm = 120.0;
+        public double SnowmakingWaterM3 = 2600.0;
+        public double SnowmakingWaterCapacityM3 = 3600.0;
+        public const double SnowmakingWaterRefillPerDayM3 = 95.0;
+        public double SnowmakingWaterUsedTodayM3;
+        public double SnowmakingProducedTodayCm;
+        public int SnowmakingMachinesOperatingToday;
+
+        public readonly List<Run> Runs = new List<Run>();
+        public readonly List<Lift> Lifts = new List<Lift>();
+        public readonly List<SnowCannon> SnowCannons = new List<SnowCannon>();
+        public readonly LoanBook Loans = new LoanBook();
+        public readonly StockMarket Market = new StockMarket();
+        public readonly TechTree Tech = new TechTree();
+        public readonly WeatherSystem Weather;
+        public readonly Rng Rng;
+        public readonly List<DayReport> History = new List<DayReport>();
+
+        public DayReport Last = new DayReport();
+        public string Message = "";
+        public double SeasonGuests;
+        public double SeasonRevenue;
+        public double PeakGuests;
+        public double LastDemand;
+        public double LastCapacity;
+        public double BestDayNet;
+        public string UpcomingEventName
+        {
+            get
+            {
+                int daysUntil = 27 - (SeasonDay % 27);
+                if (daysUntil == 0) daysUntil = 27;
+                int eventIndex = (SeasonDay + daysUntil) / 27;
+                return daysUntil <= 4 && !SeasonComplete ? EventNameForIndex((eventIndex - 1) % 7) : string.Empty;
+            }
+        }
+        public int DaysUntilUpcomingEvent
+        {
+            get
+            {
+                int daysUntil = 27 - (SeasonDay % 27);
+                return daysUntil == 0 ? 27 : daysUntil;
+            }
+        }
+
+        private int _nextRunId = 1;
+        private int _nextLiftId = 1;
+        private int _nextSnowCannonId = 1;
+        private int _runNameIndex;
+        private readonly Dictionary<int, bool> _preCloseLiftStates = new Dictionary<int, bool>();
+        private readonly Dictionary<int, bool> _preCloseRunStates = new Dictionary<int, bool>();
+
+        public ResortSim(int seed = 20261201)
+        {
+            Rng = new Rng(seed);
+            Weather = new WeatherSystem(seed);
+            Cash = StartingCash;
+            PeakCash = Cash;
+            SeasonStartCash = Cash;
+            SeasonStartReputation = Reputation;
+            Weather.Advance(Day);
+        }
+
+        public ResortSimState CaptureState()
+        {
+            return new ResortSimState
+            {
+                Cash = Cash, PeakCash = PeakCash, Day = Day, SeasonsCompleted = SeasonsCompleted, Bankruptcy = Bankruptcy,
+                SeasonComplete = SeasonComplete, SeasonClosedByPlayer = SeasonClosedByPlayer,
+                SeasonReviewPending = SeasonReviewPending, LastSeasonReview = LastSeasonReview,
+                SeasonChallengeServedRun = SeasonChallengeServedRun,
+                SeasonStartCash = SeasonStartCash, SeasonStartReputation = SeasonStartReputation,
+                BestDayNet = BestDayNet, PeakSnowpackThisSeason = PeakSnowpackThisSeason, Reputation = Reputation, TicketPrice = TicketPrice,
+                SeasonInvestment = SeasonInvestment, BestEventNet = BestEventNet, WorstEventNet = WorstEventNet,
+                SeasonRunsBuilt = SeasonRunsBuilt, SeasonLiftsBuilt = SeasonLiftsBuilt, SeasonCannonsBuilt = SeasonCannonsBuilt,
+                SeasonBestEvent = SeasonBestEvent, SeasonWorstEvent = SeasonWorstEvent,
+                MarketingSpend = MarketingSpend, Staff = Staff, GroomerUnits = GroomerUnits,
+                SnowmakingEnabled = SnowmakingEnabled, SnowpackCm = SnowpackCm, CalendarDay = CalendarDay,
+                SnowmakingWaterM3 = SnowmakingWaterM3, SnowmakingWaterCapacityM3 = SnowmakingWaterCapacityM3,
+                Runs = Runs.ToArray(), Lifts = Lifts.ToArray(),
+                PreCloseLiftIds = CaptureLiftIds(),
+                PreCloseLiftOpen = CaptureLiftStates(),
+                PreCloseRunIds = CaptureRunIds(),
+                PreCloseRunOpen = CaptureRunStates(),
+                SnowCannons = SnowCannons.ToArray(), Loans = Loans.Loans.ToArray(), CreditScore = Loans.CreditScore,
+                LoanMessage = Loans.Message, Stocks = Market.Stocks.ToArray(), Holdings = Market.Holdings.ToArray(),
+                MarketNews = Market.LastNews, UnlockedTech = Tech.CaptureUnlocked(),
+                ResearchingId = Tech.ResearchingId, ResearchDays = Tech.DaysRemaining, TechMessage = Tech.Message,
+                Weather = CurrentWeather, Temperature = Temperature, RelativeHumidity = Weather.RelativeHumidity,
+                WindSpeedKph = Weather.WindSpeedKph, FreshSnowCm = Weather.FreshSnowCm,
+                Forecast = Weather.Forecast, WeatherRandom = Weather.CaptureRngState(), Random = Rng.CaptureState(),
+                History = History.ToArray(), Last = Last, Message = Message, SeasonGuests = SeasonGuests,
+                SeasonRevenue = SeasonRevenue, PeakGuests = PeakGuests, LastDemand = LastDemand,
+                LastCapacity = LastCapacity
+            };
+        }
+
+        public void RestoreState(ResortSimState state)
+        {
+            if (state == null)
+                return;
+            Cash = state.Cash; PeakCash = state.PeakCash; Day = Math.Max(1, state.Day); SeasonsCompleted = state.SeasonsCompleted;
+            Bankruptcy = state.Bankruptcy; SeasonComplete = state.SeasonComplete; SeasonClosedByPlayer = state.SeasonClosedByPlayer;
+            SeasonReviewPending = state.SeasonReviewPending;
+            SeasonChallengeServedRun = state.SeasonChallengeServedRun;
+            LastSeasonReview = state.LastSeasonReview ?? string.Empty; Reputation = state.Reputation;
+            CalendarDay = state.CalendarDay > 0 ? state.CalendarDay : Math.Max(1, state.Day + state.SeasonsCompleted * 365);
+            SnowpackCm = state.SnowpackCm > 0.0 ? state.SnowpackCm : 110.0;
+            SnowmakingWaterCapacityM3 = state.SnowmakingWaterCapacityM3 > 0.0 ? state.SnowmakingWaterCapacityM3 : 3600.0;
+            SnowmakingWaterM3 = state.SnowmakingWaterCapacityM3 > 0.0
+                ? MathUtil.Clamp(state.SnowmakingWaterM3, 0.0, SnowmakingWaterCapacityM3) : 2600.0;
+            TicketPrice = state.TicketPrice; MarketingSpend = state.MarketingSpend; Staff = state.Staff;
+            GroomerUnits = state.GroomerUnits; SnowmakingEnabled = state.SnowmakingEnabled;
+            Runs.Clear(); if (state.Runs != null) Runs.AddRange(state.Runs);
+            for (int i = 0; i < Runs.Count; i++)
+                if (Runs[i].SnowDepthCm <= 0.0) Runs[i].SnowDepthCm = 85.0;
+            Lifts.Clear(); if (state.Lifts != null) Lifts.AddRange(state.Lifts);
+            RestoreOperationalStates(_preCloseLiftStates, state.PreCloseLiftIds, state.PreCloseLiftOpen);
+            RestoreOperationalStates(_preCloseRunStates, state.PreCloseRunIds, state.PreCloseRunOpen);
+            SnowCannons.Clear(); if (state.SnowCannons != null) SnowCannons.AddRange(state.SnowCannons);
+            for (int i = 0; i < SnowCannons.Count; i++)
+            {
+                SnowCannon cannon = SnowCannons[i];
+                // Older saves only stored the shared cannon fields; keep their historic reach and stock.
+                if (cannon.CoverageRangeM <= 0.0) cannon.CoverageRangeM = 105.0;
+                if (cannon.SnowStockCm < 0.0) cannon.SnowStockCm = 0.0;
+            }
+            _nextRunId = 1; for (int i = 0; i < Runs.Count; i++) _nextRunId = Math.Max(_nextRunId, Runs[i].Id + 1);
+            _nextLiftId = 1; for (int i = 0; i < Lifts.Count; i++) _nextLiftId = Math.Max(_nextLiftId, Lifts[i].Id + 1);
+            _nextSnowCannonId = 1; for (int i = 0; i < SnowCannons.Count; i++) _nextSnowCannonId = Math.Max(_nextSnowCannonId, SnowCannons[i].Id + 1);
+            _runNameIndex = Runs.Count;
+            Loans.RestoreState(state.Loans, state.CreditScore, state.LoanMessage);
+            Market.Stocks.Clear(); if (state.Stocks != null) Market.Stocks.AddRange(state.Stocks);
+            Market.Holdings.Clear(); if (state.Holdings != null) Market.Holdings.AddRange(state.Holdings);
+            Market.LastNews = state.MarketNews ?? string.Empty;
+            Tech.RestoreState(state.UnlockedTech, state.ResearchingId, state.ResearchDays, state.TechMessage);
+            Weather.Restore(state.Weather, state.Temperature, state.RelativeHumidity, state.WindSpeedKph,
+                state.FreshSnowCm, state.Forecast, state.WeatherRandom);
+            Rng.RestoreState(state.Random);
+            History.Clear(); if (state.History != null) History.AddRange(state.History);
+            Last = state.Last ?? new DayReport(); Message = state.Message ?? string.Empty;
+            SeasonGuests = state.SeasonGuests; SeasonRevenue = state.SeasonRevenue;
+            PeakGuests = state.PeakGuests; LastDemand = state.LastDemand; LastCapacity = state.LastCapacity;
+            SeasonStartCash = state.SeasonStartCash > 0.0 ? state.SeasonStartCash : Cash;
+            SeasonStartReputation = state.SeasonStartReputation > 0.0 ? state.SeasonStartReputation : Reputation;
+            BestDayNet = state.BestDayNet;
+            SeasonInvestment = state.SeasonInvestment;
+            SeasonRunsBuilt = state.SeasonRunsBuilt;
+            SeasonLiftsBuilt = state.SeasonLiftsBuilt;
+            SeasonCannonsBuilt = state.SeasonCannonsBuilt;
+            BestEventNet = state.BestEventNet;
+            WorstEventNet = state.WorstEventNet;
+            SeasonBestEvent = state.SeasonBestEvent ?? string.Empty;
+            SeasonWorstEvent = state.SeasonWorstEvent ?? string.Empty;
+            PeakSnowpackThisSeason = state.PeakSnowpackThisSeason > 0.0 ? state.PeakSnowpackThisSeason : SnowpackCm;
+        }
+
+        private int[] CaptureLiftIds()
+        {
+            List<int> ids = new List<int>();
+            for (int i = 0; i < Lifts.Count; i++) if (_preCloseLiftStates.ContainsKey(Lifts[i].Id)) ids.Add(Lifts[i].Id);
+            return ids.ToArray();
+        }
+
+        private bool[] CaptureLiftStates()
+        {
+            List<bool> states = new List<bool>();
+            for (int i = 0; i < Lifts.Count; i++)
+                if (_preCloseLiftStates.TryGetValue(Lifts[i].Id, out bool wasOpen)) states.Add(wasOpen);
+            return states.ToArray();
+        }
+
+        private int[] CaptureRunIds()
+        {
+            List<int> ids = new List<int>();
+            for (int i = 0; i < Runs.Count; i++) if (_preCloseRunStates.ContainsKey(Runs[i].Id)) ids.Add(Runs[i].Id);
+            return ids.ToArray();
+        }
+
+        private bool[] CaptureRunStates()
+        {
+            List<bool> states = new List<bool>();
+            for (int i = 0; i < Runs.Count; i++)
+                if (_preCloseRunStates.TryGetValue(Runs[i].Id, out bool wasOpen)) states.Add(wasOpen);
+            return states.ToArray();
+        }
+
+        private static void RestoreOperationalStates(Dictionary<int, bool> target, int[] ids, bool[] states)
+        {
+            target.Clear();
+            if (ids == null || states == null) return;
+            int count = Math.Min(ids.Length, states.Length);
+            for (int i = 0; i < count; i++) target[ids[i]] = states[i];
+        }
+
+        public WeatherKind CurrentWeather
+        {
+            get { return Weather.Current; }
+        }
+
+        public double Temperature
+        {
+            get { return Weather.Temperature; }
+        }
+
+        public int Month
+        {
+            get
+            {
+                int month, dayOfMonth;
+                MathUtil.SeasonDate(CalendarDay, out month, out dayOfMonth);
+                return month;
+            }
+        }
+
+        public int SeasonDay
+        {
+            get { return ((Math.Max(1, CalendarDay) - 1) % 365) + 1; }
+        }
+
+        public int DayOfYear
+        {
+            get
+            {
+                int month, dayOfMonth;
+                MathUtil.SeasonDate(CalendarDay, out month, out dayOfMonth);
+                int[] monthDays = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+                int ordinal = dayOfMonth;
+                for (int i = 1; i < month; i++) ordinal += monthDays[i - 1];
+                return ordinal;
+            }
+        }
+
+        public int WeekOfYear
+        {
+            get { return (DayOfYear - 1) / 7 + 1; }
+        }
+
+        public int CalendarYear
+        {
+            get { return (Math.Max(1, CalendarDay) - 1) / 365 + 1; }
+        }
+
+        public string SeasonName
+        {
+            get
+            {
+                if (Month == 12 || Month <= 2) return "WINTER";
+                if (Month <= 5) return "SPRING";
+                if (Month <= 8) return "SUMMER";
+                return "AUTUMN";
+            }
+        }
+
+        public double SeasonalSnowCoverage
+        {
+            get
+            {
+                int day = SeasonDay;
+                double seasonal;
+                if (day < 15) seasonal = MathUtil.Lerp(0.15, 0.9, (day - 1) / 14.0);
+                else if (day < 91) seasonal = 1.0;
+                else if (day < 151) seasonal = MathUtil.Lerp(1.0, 0.0, (day - 91) / 60.0);
+                else if (day < 335) seasonal = 0.0;
+                else seasonal = MathUtil.Lerp(0.0, 0.75, (day - 335) / 30.0);
+                double pack = MathUtil.Clamp(SnowpackCm / 90.0, 0.0, 1.0);
+                return MathUtil.Clamp(seasonal * pack, 0.0, 1.0);
+            }
+        }
+
+        public int CurrentChallengeId { get { return SeasonsCompleted % 4; } }
+
+        public string CurrentChallengeName
+        {
+            get
+            {
+                switch (CurrentChallengeId)
+                {
+                    case 0: return "OPENING WINTER";
+                    case 1: return "POWDER STEWARD";
+                    case 2: return "GUEST FAVORITE";
+                    default: return "BALANCED BOOKS";
+                }
+            }
+        }
+
+        public string CurrentChallengeGoal
+        {
+            get
+            {
+                switch (CurrentChallengeId)
+                {
+                    case 0: return "Build a third trail and make sure a lift serves it.";
+                    case 1: return "Finish with average trail quality at 74 or better.";
+                    case 2: return "Reach 68 reputation and welcome 10,000 guests.";
+                    default: return "End the season with more cash than you started with.";
+                }
+            }
+        }
+
+        public string CurrentChallengeAdvice
+        {
+            get
+            {
+                switch (CurrentChallengeId)
+                {
+                    case 0:
+                        if (Runs.Count < 3) return "Next: build one more trail; then check that an open lift reaches its top.";
+                        if (!SeasonChallengeServedRun) return "Next: open a lift that reaches the third trail's top while the run has snow.";
+                        return "Third trail built and lift-served. The opening challenge is secured; keep the mountain ready for guests.";
+                    case 1:
+                        return AverageSnowQuality < 74.0
+                            ? "Next: groom the lowest quality open runs; snowfall and snowmaking help protect their surface."
+                            : "Quality target reached. Keep grooming through the last calendar day to retain it.";
+                    case 2:
+                        if (Reputation < 68.0) return "Next: raise satisfaction with quality, varied terrain, fair pricing, and short queues.";
+                        if (SeasonGuests < 10000.0) return "Next: reputation is ready; grow attendance with open trails, lift seats, and focused marketing.";
+                        return "Both targets reached. Maintain the guest experience to lock in the year-end award.";
+                    default:
+                        return Cash < SeasonStartCash
+                            ? "Next: close the cash gap with profitable days; defer upkeep-heavy investments until demand supports them."
+                            : "Cash target reached. Avoid an oversized investment before the year closes.";
+                }
+            }
+        }
+
+        public bool CurrentChallengeComplete
+        {
+            get
+            {
+                switch (CurrentChallengeId)
+                {
+                    case 0: return Runs.Count >= 3 && SeasonChallengeServedRun;
+                    case 1: return AverageSnowQuality >= 74.0;
+                    case 2: return Reputation >= 68.0 && SeasonGuests >= 10000.0;
+                    default: return Cash >= SeasonStartCash;
+                }
+            }
+        }
+
+        public double ChallengeProgress
+        {
+            get
+            {
+                switch (CurrentChallengeId)
+                {
+                    case 0: return MathUtil.Clamp((Runs.Count >= 3 ? 0.5 : Runs.Count / 6.0) + (SeasonChallengeServedRun ? 0.5 : 0.0), 0.0, 1.0);
+                    case 1: return MathUtil.Clamp(AverageSnowQuality / 74.0, 0.0, 1.0);
+                    case 2: return Math.Min(MathUtil.Clamp(Reputation / 68.0, 0.0, 1.0), MathUtil.Clamp(SeasonGuests / 10000.0, 0.0, 1.0));
+                    default: return Cash >= SeasonStartCash ? 1.0 : MathUtil.Clamp(1.0 + (Cash - SeasonStartCash) / 250000.0, 0.0, 0.99);
+                }
+            }
+        }
+
+        public string DateText
+        {
+            get
+            {
+                int month, dayOfMonth;
+                MathUtil.SeasonDate(CalendarDay, out month, out dayOfMonth);
+                return MathUtil.MonthName(month) + " " + dayOfMonth;
+            }
+        }
+
+        public double NetWorth
+        {
+            get { return Cash + Market.PositionValue + AssetValue - Loans.TotalDebt; }
+        }
+
+        public double AssetValue
+        {
+            get
+            {
+                double total = 0.0;
+                for (int i = 0; i < Lifts.Count; i++)
+                    total += Lifts[i].Spec.BuildCost(Lifts[i].LengthM) * (0.35 + 0.5 * Lifts[i].Condition);
+                for (int i = 0; i < Runs.Count; i++)
+                    total += Runs[i].BuildValue * 0.2;
+                return total;
+            }
+        }
+
+        public int RequiredStaff
+        {
+            get
+            {
+                int required = 4; // base area, ticket office, maintenance
+                for (int i = 0; i < Lifts.Count; i++)
+                    required += Lifts[i].Spec.StaffRequired;
+                required += (GroomerUnits + Tech.ExtraGroomers) * 2;
+                return required;
+            }
+        }
+
+        public double StaffingRatio
+        {
+            get
+            {
+                if (Staff <= 0)
+                    return 0.0;
+                return MathUtil.Clamp((double)Staff / Math.Max(1, RequiredStaff), 0.25, 1.25);
+            }
+        }
+
+        // ---- Building --------------------------------------------------------
+
+        public bool TryBuildRun(float topX, float topZ, float bottomX, float bottomZ,
+            double lengthM, double verticalM, double steepDeg, bool free, out Run run, out string error)
+        {
+            run = null;
+            error = null;
+            if (lengthM < 90.0)
+            {
+                error = "That line is too short - a run needs at least 90 m.";
+                return false;
+            }
+            if (verticalM < 18.0)
+            {
+                error = "That line drops less than 18 vertical metres. Point it downhill.";
+                return false;
+            }
+            if (steepDeg > 46.0)
+            {
+                error = "That pitch is a cliff (" + steepDeg.ToString("0") + " deg). Find a gentler line.";
+                return false;
+            }
+            double cost = lengthM * 24.0 + verticalM * 42.0 + 8000.0;
+            if (!free)
+            {
+                if (Cash < cost)
+                {
+                    error = "Need " + LoanBook.FormatMoney(cost) + " to cut this run.";
+                    return false;
+                }
+                Cash -= cost;
+            }
+            run = new Run
+            {
+                Id = _nextRunId++,
+                Name = RunNames[_runNameIndex++ % RunNames.Length],
+                TopX = topX,
+                TopZ = topZ,
+                BottomX = bottomX,
+                BottomZ = bottomZ,
+                LengthM = lengthM,
+                VerticalM = verticalM,
+                SteepnessDeg = steepDeg,
+                SnowQuality = free ? 92.0 : 88.0,
+                SnowDepthCm = 90.0
+            };
+            Runs.Add(run);
+            if (!free) SeasonRunsBuilt++;
+            if (!free)
+            {
+                SeasonInvestment += cost;
+                Message = "Opened " + run.Name + " for " + LoanBook.FormatMoney(cost) +
+                    ". Connect a lift within 140 m of the trail top to serve guests.";
+            }
+            return true;
+        }
+
+        public bool TryBuildLift(LiftKind kind, float baseX, float baseZ, float topX, float topZ,
+            double lengthM, double verticalM, bool free, out Lift lift, out string error)
+        {
+            lift = null;
+            error = null;
+            if (!Tech.CanBuildLift(kind))
+            {
+                error = LiftSpec.Get(kind).Name + " needs more research.";
+                return false;
+            }
+            if (lengthM < 120.0)
+            {
+                error = "A lift line needs at least 120 m.";
+                return false;
+            }
+            if (verticalM < 25.0)
+            {
+                error = "The top station must be at least 25 m above the base.";
+                return false;
+            }
+            LiftSpec spec = LiftSpec.Get(kind);
+            double cost = spec.BuildCost(lengthM);
+            if (!free)
+            {
+                if (Cash < cost)
+                {
+                    error = "Need " + LoanBook.FormatMoney(cost) + " for that " + spec.Name + ".";
+                    return false;
+                }
+                Cash -= cost;
+            }
+            int newId = _nextLiftId++;
+            lift = new Lift
+            {
+                Id = newId,
+                Name = spec.Name + " " + newId,
+                Kind = kind,
+                BaseX = baseX,
+                BaseZ = baseZ,
+                TopX = topX,
+                TopZ = topZ,
+                LengthM = lengthM,
+                VerticalM = verticalM
+            };
+            Lifts.Add(lift);
+            if (!free) SeasonLiftsBuilt++;
+            if (!free) SeasonInvestment += cost;
+            double addedDailyCapacity = lift.RidersPerHour * 7.0 * 0.62 * StaffingRatio;
+            Message = "Built " + lift.Name + " for " + LoanBook.FormatMoney(cost) +
+                ". Adds about " + Math.Round(addedDailyCapacity).ToString("N0") + " daily lift seats; upkeep " + LoanBook.FormatMoney(lift.DailyUpkeep) + "/day.";
+            return true;
+        }
+
+        public bool RollbackLiftBuild(int liftId)
+        {
+            for (int i = 0; i < Lifts.Count; i++)
+            {
+                Lift lift = Lifts[i];
+                if (lift.Id != liftId)
+                    continue;
+                double cost = lift.Spec.BuildCost(lift.LengthM);
+                Cash += cost;
+                if (SeasonLiftsBuilt > 0)
+                {
+                    SeasonLiftsBuilt--;
+                    SeasonInvestment = Math.Max(0.0, SeasonInvestment - cost);
+                }
+                Lifts.RemoveAt(i);
+                UpdateServedRuns();
+                Message = lift.Name + " was removed after a construction error. " + LoanBook.FormatMoney(cost) + " was refunded.";
+                return true;
+            }
+            return false;
+        }
+
+        public bool TryBuildSnowCannon(float x, float z, bool free, out SnowCannon cannon, out string error)
+        {
+            return TryBuildSnowCannon(x, z, SnowGunType.Lance, free, out cannon, out error);
+        }
+
+        public bool TryBuildSnowCannon(float x, float z, SnowGunType type, bool free, out SnowCannon cannon, out string error)
+        {
+            cannon = null;
+            SnowGunSpec spec = SnowGunSpec.Get(type);
+            if (!CanPlaceSnowCannon(x, z, type, free, out error))
+                return false;
+            if (!free)
+                Cash -= spec.BuildCost;
+            // Show a small fresh fan immediately; the next overnight grooming pass
+            // moves it to the connected run and flattens it into the piste.
+            cannon = new SnowCannon
+            {
+                Id = _nextSnowCannonId++, X = x, Z = z, Type = type,
+                CoverageRangeM = spec.CoverageRangeM, SnowStockCm = spec.MaxSnowStockCm * 0.12
+            };
+            SnowCannons.Add(cannon);
+            if (!free) SeasonCannonsBuilt++;
+            if (!free) SeasonInvestment += spec.BuildCost;
+            Message = "Installed " + spec.Name.ToLowerInvariant() + " " + cannon.Id + ".";
+            return true;
+        }
+
+        public bool CanPlaceSnowCannon(float x, float z, bool free, out string error)
+        {
+            return CanPlaceSnowCannon(x, z, SnowGunType.Lance, free, out error);
+        }
+
+        public bool CanPlaceSnowCannon(float x, float z, SnowGunType type, bool free, out string error)
+        {
+            SnowGunSpec spec = SnowGunSpec.Get(type);
+            error = null;
+            if (!Tech.CanBuildSnowGun(type))
+            {
+                error = type == SnowGunType.Lance && Tech.SnowmakingUnlocked
+                    ? "Research Snow Lances first in the Research tab."
+                    : "Research Snow Cannons first in the Research tab.";
+                return false;
+            }
+            if (FindNearestRun(new SnowCannon { X = x, Z = z, Type = type, CoverageRangeM = spec.CoverageRangeM }, null) == null)
+            {
+                error = "Place the " + spec.Name.ToLowerInvariant() + " within " + Math.Round(spec.CoverageRangeM) + " m of an open trail.";
+                return false;
+            }
+            if (!free && Cash < spec.BuildCost)
+            {
+                error = "Need " + LoanBook.FormatMoney(spec.BuildCost) + " for a " + spec.Name.ToLowerInvariant() + ".";
+                return false;
+            }
+            return true;
+        }
+
+        public bool TryRemoveLift(int liftId, out string error)
+        {
+            error = null;
+            for (int i = 0; i < Lifts.Count; i++)
+            {
+                if (Lifts[i].Id != liftId)
+                    continue;
+                if (!Lifts[i].IsOpen)
+                {
+                    error = "Close the lift before scrapping it.";
+                    return false;
+                }
+                Cash += Lifts[i].ScrapValue;
+                Message = "Scrapped " + Lifts[i].Name + " for " + LoanBook.FormatMoney(Lifts[i].ScrapValue) + ".";
+                Lifts.RemoveAt(i);
+                return true;
+            }
+            error = "Lift not found.";
+            return false;
+        }
+
+        public bool TryRemoveRun(int runId, out string error)
+        {
+            error = null;
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                if (Runs[i].Id != runId)
+                    continue;
+                Cash += Runs[i].BuildValue * 0.15;
+                Message = "Closed " + Runs[i].Name + ".";
+                Runs.RemoveAt(i);
+                return true;
+            }
+            error = "Run not found.";
+            return false;
+        }
+
+        public bool TryRepairLift(int liftId, out string error)
+        {
+            error = null;
+            for (int i = 0; i < Lifts.Count; i++)
+            {
+                Lift lift = Lifts[i];
+                if (lift.Id != liftId)
+                    continue;
+                double cost = lift.RepairCost;
+                if (cost < 1.0)
+                {
+                    error = "That lift is in good shape.";
+                    return false;
+                }
+                if (Cash < cost)
+                {
+                    error = "Repairs cost " + LoanBook.FormatMoney(cost) + ".";
+                    return false;
+                }
+                Cash -= cost;
+                lift.Condition = 1.0;
+                Message = "Serviced " + lift.Name + " for " + LoanBook.FormatMoney(cost) + ".";
+                return true;
+            }
+            error = "Lift not found.";
+            return false;
+        }
+
+        public bool TryGroomNow(int runId, out string error)
+        {
+            error = null;
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                if (run.Id != runId)
+                    continue;
+                double cost = 320.0 + run.LengthM * 1.7;
+                if (Cash < cost)
+                {
+                    error = "A night pass on " + run.Name + " costs " + LoanBook.FormatMoney(cost) + ".";
+                    return false;
+                }
+                Cash -= cost;
+                run.SnowQuality = Math.Min(100.0, run.SnowQuality + 26.0);
+                run.SnowQuality = Math.Max(run.SnowQuality, 78.0);
+                Message = "Groomed " + run.Name + " tonight.";
+                return true;
+            }
+            error = "Run not found.";
+            return false;
+        }
+
+        // ---- Staff, pricing, research ----------------------------------------
+
+        public bool TryHire(int count, out string error)
+        {
+            error = null;
+            if (count <= 0)
+            {
+                error = "Hire at least one person.";
+                return false;
+            }
+            double cost = count * StaffDailyWage * 7.0;
+            if (Cash < cost)
+            {
+                error = "Hiring " + count + " costs " + LoanBook.FormatMoney(cost) + " upfront.";
+                return false;
+            }
+            Cash -= cost;
+            Staff += count;
+            Message = "Hired " + count + " staff (" + Staff + " total).";
+            return true;
+        }
+
+        public bool TryFire(int count, out string error)
+        {
+            error = null;
+            count = Math.Min(count, Staff);
+            if (count <= 0)
+            {
+                error = "Nobody to let go.";
+                return false;
+            }
+            double severance = count * StaffDailyWage * 4.0;
+            Cash -= severance;
+            Staff -= count;
+            Message = "Let go of " + count + " staff. Severance " + LoanBook.FormatMoney(severance) + ".";
+            return true;
+        }
+
+        public bool TryBuyGroomer(out string error)
+        {
+            error = null;
+            double cost = 185000.0;
+            if (Cash < cost)
+            {
+                error = "A winch cat costs " + LoanBook.FormatMoney(cost) + ".";
+                return false;
+            }
+            Cash -= cost;
+            GroomerUnits++;
+            Message = "Bought a new winch cat. Nightly capacity up to " + (GroomerUnits * 2) + " runs.";
+            return true;
+        }
+
+        public bool TryStartResearch(string nodeId, out string error)
+        {
+            error = null;
+            TechNode node = Tech.Find(nodeId);
+            if (!Tech.CanStart(node, out error))
+                return false;
+            if (Cash < node.Cost)
+            {
+                error = node.Name + " costs " + LoanBook.FormatMoney(node.Cost) + " to develop.";
+                return false;
+            }
+            Cash -= node.Cost;
+            Tech.Begin(node, out error);
+            Message = "Research started: " + node.Name + " (" + node.Days + " days).";
+            return true;
+        }
+
+        // ---- Finance ---------------------------------------------------------
+
+        public bool TryBorrow(int bankIndex, double amount, int termDays, out string error)
+        {
+            error = null;
+            if (bankIndex < 0 || bankIndex >= Loans.Banks.Count)
+            {
+                error = "Pick a bank.";
+                return false;
+            }
+            Bank bank = Loans.Banks[bankIndex];
+            Loan loan;
+            if (!Loans.TryBorrow(bank, amount, termDays, Tech.InterestDiscount, Tech.CreditLimitBonus, out loan, out error))
+                return false;
+            Cash += amount;
+            Message = "Borrowed " + LoanBook.FormatMoney(amount) + " from " + bank.Name + " at " + loan.AnnualRate.ToString("0.00") + "%.";
+            return true;
+        }
+
+        public bool TryRepay(int loanId, double amount, out string error)
+        {
+            error = null;
+            if (amount <= 0.0)
+            {
+                error = "Enter an amount to repay.";
+                return false;
+            }
+            if (amount > Cash)
+            {
+                error = "You only have " + LoanBook.FormatMoney(Cash) + " in cash.";
+                return false;
+            }
+            double paid = Loans.PayLoan(loanId, amount);
+            if (paid <= 0.0)
+            {
+                error = "Loan not found.";
+                return false;
+            }
+            Cash -= paid;
+            Loans.AdjustCredit(2.0);
+            Message = "Repaid " + LoanBook.FormatMoney(paid) + " of principal.";
+            return true;
+        }
+
+        public bool TryBuyStock(string symbol, int shares, out string error)
+        {
+            error = null;
+            double cost;
+            if (!Market.Buy(symbol, shares, Cash, out cost, out error))
+                return false;
+            Cash -= cost;
+            Message = "Bought " + shares + " " + symbol + " for " + LoanBook.FormatMoney(cost) + ".";
+            return true;
+        }
+
+        public bool TrySellStock(string symbol, int shares, out string error)
+        {
+            error = null;
+            double proceeds;
+            if (!Market.Sell(symbol, shares, out proceeds, out error))
+                return false;
+            Cash += proceeds;
+            Message = "Sold " + shares + " " + symbol + " for " + LoanBook.FormatMoney(proceeds) + ".";
+            return true;
+        }
+
+        // ---- Daily tick ------------------------------------------------------
+
+        public void Tick()
+        {
+            if (Bankruptcy || SeasonReviewPending)
+                return;
+
+            // Off-season days still advance weather and the calendar, but the resort
+            // is closed: operating bills and debt service wait until it reopens.
+            bool offSeasonDay = SeasonComplete;
+            int previousSeasonDay = SeasonDay;
+            double previousSnowpack = SnowpackCm;
+            double previousReputation = Reputation;
+            double previousChallengeProgress = ChallengeProgress;
+            Day++;
+            CalendarDay++;
+            Weather.Advance(CalendarDay);
+            SnowmakingWaterM3 = Math.Min(SnowmakingWaterCapacityM3, SnowmakingWaterM3 + SnowmakingWaterRefillPerDayM3);
+            SnowmakingWaterUsedTodayM3 = 0.0;
+            SnowmakingProducedTodayCm = 0.0;
+            SnowmakingMachinesOperatingToday = 0;
+            Message = "";
+
+            string eventName;
+            double eventDemandFactor, eventCapacityFactor, eventCost, eventRevenue;
+            if (offSeasonDay)
+            {
+                eventName = null;
+                eventDemandFactor = 1.0;
+                eventCapacityFactor = 1.0;
+                eventCost = 0.0;
+                eventRevenue = 0.0;
+            }
+            else
+                RollResortEvent(out eventName, out eventDemandFactor, out eventCapacityFactor, out eventCost, out eventRevenue);
+            ApplyNaturalSnowfallAndMelt();
+            PeakSnowpackThisSeason = Math.Max(PeakSnowpackThisSeason, SnowpackCm);
+
+            for (int i = 0; i < Lifts.Count; i++)
+            {
+                Lift lift = Lifts[i];
+                lift.Condition = MathUtil.Clamp(lift.Condition - 0.0035, 0.05, 1.0);
+            }
+
+            UpdateServedRuns();
+
+            double groomingCost;
+            int groomedCount;
+            GroomRuns(out groomingCost, out groomedCount);
+
+            // Groomers flatten the previous day's deposits at the overnight boundary.
+            SpreadSnowmakingPiles();
+            double snowCost = Snowmaking();
+            PeakSnowpackThisSeason = Math.Max(PeakSnowpackThisSeason, SnowpackCm);
+
+            double qualitySum = 0.0;
+            int servedCount = 0;
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                if (Runs[i].Served && Runs[i].IsOpen && Runs[i].SnowQuality > 25.0 && Runs[i].SnowDepthCm >= 24.0)
+                {
+                    qualitySum += Runs[i].SnowQuality;
+                    servedCount++;
+                }
+            }
+            double averageQuality = servedCount > 0 ? qualitySum / servedCount : 0.0;
+
+            double appeal = 0.0;
+            int difficultyBands = 0;
+            bool[] bandUsed = new bool[4];
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                appeal += run.Appeal;
+                if (run.Appeal > 0.0)
+                {
+                    int band = MathUtil.Clamp((int)(run.Difficulty * 3.99), 0, 3);
+                    if (!bandUsed[band])
+                    {
+                        bandUsed[band] = true;
+                        difficultyBands++;
+                    }
+                }
+            }
+            appeal *= Tech.AppealMultiplier;
+            if (difficultyBands > 1)
+                appeal *= 1.0 + 0.09 * (difficultyBands - 1);
+
+            double priceFactor = Math.Pow(85.0 / Math.Max(25.0, TicketPrice), Tech.Elasticity);
+            double reputationFactor = 0.45 + Reputation / 100.0;
+            double weatherFactor = WeatherSystem.DemandFactor(Weather.Current);
+            double marketingFactor = 1.0 + (MarketingSpend / 3000.0) * 0.42 * Tech.MarketingEfficiency;
+            marketingFactor = Math.Min(marketingFactor, 2.3);
+
+            // Visitor groups respond to the served trail mix, price and existing amenities.
+            int greenRuns = 0, blueRuns = 0, expertRuns = 0;
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                if (!run.IsOpen || !run.Served || run.SnowDepthCm < 24.0 || run.SnowQuality < 18.0) continue;
+                if (run.Difficulty < 0.25) greenRuns++;
+                else if (run.Difficulty < 0.55) blueRuns++;
+                else expertRuns++;
+            }
+            double priceValue = MathUtil.Clamp(1.0 - Math.Max(0.0, TicketPrice - 70.0) / 150.0, 0.28, 1.0);
+            double beginnerService = MathUtil.Clamp((greenRuns + blueRuns * 0.45) / 2.0, 0.0, 1.0) * 0.62 + priceValue * 0.16 + (Tech.Has("brand") ? 0.08 : 0.0) + (Tech.Has("skischool") ? 0.14 : 0.0);
+            double familyService = MathUtil.Clamp((greenRuns + blueRuns * 0.35) / 2.0, 0.0, 1.0) * 0.56 + priceValue * 0.16 + (Tech.Has("brand") ? 0.10 : 0.0) + (Tech.Has("park") ? 0.06 : 0.0) + (Tech.Has("rental") ? 0.12 : 0.0);
+            double expertService = MathUtil.Clamp((expertRuns + blueRuns * 0.55) / 2.0, 0.0, 1.0) * 0.78 + MathUtil.Clamp((averageQuality - 45.0) / 55.0, 0.0, 1.0) * 0.22;
+            double visitorAppeal = 0.42 * (0.58 + 0.72 * beginnerService) + 0.33 * (0.58 + 0.72 * familyService) + 0.25 * (0.58 + 0.72 * expertService);
+
+            double demand = SeasonComplete ? 0.0
+                : 0.215 * appeal * priceFactor * reputationFactor * weatherFactor * marketingFactor * eventDemandFactor * visitorAppeal;
+
+            double hours = Tech.NightSkiing ? 9.0 : 7.0;
+            double capacity = 0.0;
+            double staffing = StaffingRatio;
+            for (int i = 0; i < Lifts.Count; i++)
+            {
+                Lift lift = Lifts[i];
+                if (!lift.IsOpen)
+                    continue;
+                capacity += lift.RidersPerHour * hours * 0.62 * (1.0 + Tech.LiftThroughputBonus) * StaffingRatio;
+            }
+
+            capacity *= eventCapacityFactor;
+            double guests = Math.Min(demand, capacity);
+            LastDemand = demand;
+            LastCapacity = capacity;
+            double queueRatio = capacity > 1.0 ? demand / capacity : 0.0;
+
+            double ticketRevenue = guests * TicketPrice;
+            double ancillaryPerGuest = Tech.AncillaryPerGuest * (0.72 + 0.0055 * averageQuality) * weatherFactor;
+            if (Weather.Current == WeatherKind.Storm)
+                ancillaryPerGuest *= 1.15; // people stay inside and buy cocoa
+            double visitorSpendFactor = 0.42 * (0.96 + beginnerService * 0.08) + 0.33 * (1.02 + familyService * 0.12) + 0.25 * (0.98 + expertService * 0.16);
+            double ancillary = guests * ancillaryPerGuest * visitorSpendFactor + eventRevenue;
+
+            double staffCost = offSeasonDay ? 0.0 : Staff * StaffDailyWage;
+            double liftCost = 0.0;
+            if (!offSeasonDay)
+                for (int i = 0; i < Lifts.Count; i++)
+                    liftCost += Lifts[i].DailyUpkeep;
+            double marketingCost = offSeasonDay ? 0.0 : MarketingSpend;
+
+            double interest = offSeasonDay ? 0.0 : Loans.AccrueInterest();
+
+            double principalPaid = 0.0;
+            if (!offSeasonDay && Day % 30 == 0 && Loans.Loans.Count > 0)
+            {
+                double due = Loans.ScheduledPayments(Day);
+                double cashAvailable = Math.Max(0.0, Cash);
+                double paid = Loans.Pay(Math.Min(cashAvailable, due));
+                Cash -= paid;
+                principalPaid += paid;
+                double shortfall = due - paid;
+                if (shortfall > 1.0)
+                {
+                    Loans.TakeEmergency(shortfall);
+                    Cash += shortfall;
+                    Message = "Missed a loan payment - emergency credit covered " + LoanBook.FormatMoney(shortfall) + ".";
+                }
+                Loans.AdvanceMonth();
+            }
+
+            double net = ticketRevenue + ancillary - staffCost - liftCost - groomingCost - snowCost - eventCost - marketingCost - interest;
+            Cash += net;
+
+            // Distribute today's skier visits across the served runs.
+            int activeRuns = 0;
+            for (int i = 0; i < Runs.Count; i++)
+                if (Runs[i].Served && Runs[i].IsOpen && Runs[i].SnowQuality > 25.0 && Runs[i].SnowDepthCm >= 24.0)
+                    activeRuns++;
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                if (run.Served && run.IsOpen && run.SnowQuality > 25.0 && run.SnowDepthCm >= 24.0 && activeRuns > 0)
+                {
+                    run.VisitsYesterday = guests / activeRuns * (0.6 + 0.8 * (run.Appeal > 0 ? 1.0 : 0.0));
+                    run.LifetimeVisits += run.VisitsYesterday;
+                }
+                else
+                {
+                    run.VisitsYesterday = 0.0;
+                }
+            }
+
+            double visitorService = 0.42 * beginnerService + 0.33 * familyService + 0.25 * expertService;
+            double satisfactionTarget = 42.0
+                + 0.42 * (averageQuality - 50.0)
+                + 32.0 * (1.0 - MathUtil.Clamp(queueRatio, 0.0, 1.0))
+                - 20.0 * Math.Max(0.0, (TicketPrice - 85.0) / 85.0)
+                + (Tech.Has("brand") ? 3.0 : 0.0)
+                + (Tech.Has("park") ? 3.0 : 0.0)
+                + Math.Min(10.0, SkiableRuns * 2.5)
+                + (visitorService - 0.55) * 13.0
+                - (StaffingRatio < 0.85 ? 8.0 : 0.0)
+                - (AverageLiftCondition < 0.55 ? 7.0 : 0.0);
+            double satisfaction = SeasonComplete ? Reputation : MathUtil.Clamp(satisfactionTarget, 0.0, 100.0);
+            double repBlend = 0.12 * Tech.ReputationGainMultiplier;
+            Reputation = MathUtil.Clamp(Reputation + (satisfaction - Reputation) * repBlend, 5.0, 99.0);
+
+            if (!offSeasonDay)
+            {
+                double dailyFlow = net - principalPaid;
+                Loans.AdjustCredit(dailyFlow > 0.0 ? 1.1 : -0.9);
+                if (StaffingRatio < 0.75)
+                    Loans.AdjustCredit(-0.5);
+            }
+
+            Market.Tick(Weather.Current, Rng, Day);
+            string completed = Tech.TickDay();
+            if (completed != null)
+            {
+                TechNode node = Tech.Find(completed);
+                Message = "Research complete: " + (node != null ? node.Name : completed) + " is online.";
+            }
+
+            TrackSeason(guests, ticketRevenue + ancillary);
+
+            DayReport report = new DayReport
+            {
+                Day = Day,
+                Weather = Weather.Current,
+                Temperature = Weather.Temperature,
+                Guests = guests,
+                Capacity = capacity,
+                TicketRevenue = ticketRevenue,
+                AncillaryRevenue = ancillary,
+                StaffCost = staffCost,
+                LiftCost = liftCost,
+                GroomingCost = groomingCost,
+                SnowCost = snowCost,
+                EventCost = eventCost,
+                EventRevenue = eventRevenue,
+                EventName = eventName,
+                MarketingCost = marketingCost,
+                InterestCost = interest,
+                PrincipalPaid = principalPaid,
+                Net = net,
+                Cash = Cash,
+                Reputation = Reputation,
+                Satisfaction = satisfaction,
+                ReputationChange = Reputation - previousReputation,
+                SnowpackChange = SnowpackCm - previousSnowpack,
+                QueueRatio = queueRatio,
+                EventDemandChange = (eventDemandFactor - 1.0) * 100.0,
+                EventCapacityChange = (eventCapacityFactor - 1.0) * 100.0,
+                BeginnerService = beginnerService,
+                FamilyService = familyService,
+                ExpertService = expertService,
+                BeginnerGuests = guests * (0.42 * (0.58 + 0.72 * beginnerService)) / Math.Max(0.001, visitorAppeal),
+                FamilyGuests = guests * (0.33 * (0.58 + 0.72 * familyService)) / Math.Max(0.001, visitorAppeal),
+                ExpertGuests = guests * (0.25 * (0.58 + 0.72 * expertService)) / Math.Max(0.001, visitorAppeal),
+                ChallengeProgress = ChallengeProgress,
+                ChallengeProgressChange = ChallengeProgress - previousChallengeProgress,
+                AverageQuality = averageQuality,
+                RunsServed = servedCount,
+                RunsGroomed = groomedCount,
+                SnowmakingWaterUsedM3 = SnowmakingWaterUsedTodayM3,
+                SnowmakingProducedCm = SnowmakingProducedTodayCm,
+                SnowmakingMachinesOperating = SnowmakingMachinesOperatingToday
+            };
+            BuildDailyFeedback(report, satisfaction, demand / Math.Max(0.001, eventDemandFactor),
+                capacity / Math.Max(0.001, eventCapacityFactor));
+            report.VisitorMix = "Beginners " + report.BeginnerGuests.ToString("N0") + " · Families " + report.FamilyGuests.ToString("N0") + " · Experts " + report.ExpertGuests.ToString("N0");
+            report.Headline = BuildHeadline(report);
+            if (!string.IsNullOrEmpty(eventName))
+                report.Headline = eventName + " · " + report.Headline;
+            Last = report;
+            History.Add(report);
+            if (History.Count > 200)
+                History.RemoveAt(0);
+
+            if (Cash > PeakCash)
+                PeakCash = Cash;
+            if (guests > PeakGuests)
+                PeakGuests = guests;
+            if (net > BestDayNet)
+                BestDayNet = net;
+            if (!string.IsNullOrEmpty(eventName))
+            {
+                if (SeasonBestEvent.Length == 0 || net > BestEventNet) { BestEventNet = net; SeasonBestEvent = eventName; }
+                if (SeasonWorstEvent.Length == 0 || net < WorstEventNet) { WorstEventNet = net; SeasonWorstEvent = eventName; }
+            }
+
+            if (Cash < -300000.0)
+            {
+                Bankruptcy = true;
+                Message = "The bank has pulled the plug. You are bankrupt.";
+            }
+
+            if (!SeasonComplete && SnowpackCm <= SeasonCloseSnowpackCm)
+            {
+                SeasonComplete = true;
+                Message = "Winter operations closed: mountain snowpack fell below " + SeasonCloseSnowpackCm.ToString("0") + " cm.";
+            }
+            else if (SeasonComplete && !SeasonClosedByPlayer && SnowpackCm >= 60.0 && (Month == 12 || Month <= 2))
+            {
+                SeasonComplete = false;
+                Message = "Winter operations reopened with " + Math.Round(SnowpackCm) + " cm of mountain snow.";
+            }
+
+            if (previousSeasonDay == 365 && SeasonDay == 1)
+                CloseSeasonForReview();
+        }
+
+        /// <summary>Immediately ends winter operations while the calendar continues through the off-season.</summary>
+        public bool CloseWinterOperations()
+        {
+            if (SeasonComplete || SeasonReviewPending || Bankruptcy)
+                return false;
+
+            SeasonComplete = true;
+            SeasonClosedByPlayer = true;
+            _preCloseLiftStates.Clear();
+            _preCloseRunStates.Clear();
+            for (int i = 0; i < Lifts.Count; i++)
+            {
+                _preCloseLiftStates[Lifts[i].Id] = Lifts[i].IsOpen;
+                Lifts[i].IsOpen = false;
+            }
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                _preCloseRunStates[Runs[i].Id] = Runs[i].IsOpen;
+                Runs[i].IsOpen = false;
+            }
+            for (int i = 0; i < SnowCannons.Count; i++)
+                SnowCannons[i].IsOperating = false;
+            Message = "Winter operations closed by resort management. The calendar will continue through the off-season.";
+            return true;
+        }
+
+        private void BuildDailyFeedback(DayReport report, double satisfaction, double baselineDemand, double baselineCapacity)
+        {
+            if (!string.IsNullOrEmpty(report.EventName))
+            {
+                List<string> effects = new List<string>();
+                if (Math.Abs(report.EventDemandChange) >= 0.1)
+                    effects.Add("potential skier demand " + (report.EventDemandChange > 0 ? "+" : "") + report.EventDemandChange.ToString("0") + "%");
+                if (Math.Abs(report.EventCapacityChange) >= 0.1)
+                    effects.Add("lift capacity " + (report.EventCapacityChange > 0 ? "+" : "") + report.EventCapacityChange.ToString("0") + "%");
+                double eventCash = report.EventRevenue - report.EventCost;
+                if (Math.Abs(eventCash) > 0.1)
+                    effects.Add((eventCash > 0 ? "sponsor income " : "event cost ") + LoanBook.FormatMoney(Math.Abs(eventCash)));
+                report.EventEffect = effects.Count == 0 ? "No direct operating modifier today." : string.Join(" · ", effects.ToArray()) + ".";
+                report.EventAdvice = EventAdvice(report.EventName, report.QueueRatio, SnowpackCm);
+            }
+
+            if (SeasonComplete)
+            {
+                report.GuestFeedback = "Winter operations are closed. Guest counts and satisfaction are held steady during the off-season.";
+                report.NextAction = "Use the off-season to rebalance staffing and cash, maintain the mountain, and plan the next challenge.";
+            }
+            else if (report.RunsServed == 0)
+            {
+                report.GuestFeedback = "No terrain reached the guest service network; ticket demand could not become skier visits.";
+                report.NextAction = "Open a lift that reaches an open, snow-covered trail.";
+            }
+            else if (report.BeginnerService < 0.34)
+            {
+                report.GuestFeedback = "Beginner service is weak: the resort has too little easy lift-served terrain or beginner support.";
+                report.NextAction = "Add a gentle served run or invest in Ski School; fair pricing also helps first-time visitors.";
+            }
+            else if (report.FamilyService < 0.34)
+            {
+                report.GuestFeedback = "Family service is weak: easy terrain, rental access, or value is limiting family visits.";
+                report.NextAction = "Keep green and blue terrain lift-served, review ticket value, or invest in Rentals.";
+            }
+            else if (report.ExpertService < 0.34)
+            {
+                report.GuestFeedback = "Expert service is weak: challenging lift-served terrain or surface quality is limited.";
+                report.NextAction = "Add a steeper served run and protect snow quality with grooming.";
+            }
+            else if (report.QueueRatio > 1.0)
+            {
+                report.GuestFeedback = "Potential demand exceeded lift seats, so some guests could not ski and queues reduced satisfaction.";
+                report.NextAction = "Repair lifts, add staffing, or build capacity before spending on more marketing.";
+            }
+            else if (satisfaction < 55.0 && report.AverageQuality < 58.0)
+            {
+                report.GuestFeedback = "Guests rated the day poorly because trail quality was low.";
+                report.NextAction = "Prioritize grooming and snowmaking on the runs carrying the most traffic.";
+            }
+            else if (StaffingRatio < 0.85)
+            {
+                report.GuestFeedback = "Understaffing reduced lift throughput and guest satisfaction.";
+                report.NextAction = "Hire toward the required staff count to restore lift speed.";
+            }
+            else if (TicketPrice > 115.0)
+            {
+                report.GuestFeedback = "Premium pricing is limiting guest value perception and demand.";
+                report.NextAction = "Test a lower ticket price if queues are short or attendance is falling.";
+            }
+            else if (report.RunsServed < 3)
+            {
+                report.GuestFeedback = "Guests had limited trail choice, which caps resort appeal.";
+                report.NextAction = "Add a lift-served run at a different difficulty to broaden the resort.";
+            }
+            else
+            {
+                report.GuestFeedback = "Snow quality, variety, price, staffing, and queue time combined into today's guest score.";
+                report.NextAction = report.QueueRatio < 0.55
+                    ? "There is spare lift capacity; consider marketing or a busier trail mix before building another lift."
+                    : "Keep grooming and lift reliability high to turn today's satisfaction into stronger reputation.";
+            }
+
+            report.OperationsChange = "Snowpack " + (report.SnowpackChange >= 0 ? "+" : "") + report.SnowpackChange.ToString("0.0") +
+                " cm · " + report.RunsGroomed + " runs groomed · " + LoanBook.FormatMoney(report.Net) + " net.";
+            if (baselineDemand > 0.0 && baselineCapacity > 0.0 && report.QueueRatio > 1.0)
+                report.OperationsChange += " Demand outpaced seats by " + (baselineDemand - baselineCapacity).ToString("N0") + " before today's event adjustment.";
+        }
+
+        private static string EventAdvice(string eventName, double queueRatio, double snowpack)
+        {
+            if (eventName.StartsWith("School holiday", StringComparison.Ordinal))
+                return queueRatio > 0.9 ? "Family demand is high; staff and lift capacity protect satisfaction." : "Family demand is high; keep beginner trails open and visible.";
+            if (eventName.StartsWith("Powder festival", StringComparison.Ordinal))
+                return snowpack < 55.0 ? "The thin base limited the festival boost; invest in snow coverage before the next powder event." : "Deep snow amplified turnout; groom the busiest runs after the powder rush.";
+            if (eventName.StartsWith("Local race", StringComparison.Ordinal))
+                return "The race brought a demand spike and a fixed event cost; queue control determines whether it pays back.";
+            if (eventName.StartsWith("High wind", StringComparison.Ordinal))
+                return "Wind cut lift capacity today; pause marketing and keep guests informed until service recovers.";
+            if (eventName.StartsWith("Gear demo", StringComparison.Ordinal))
+                return "Sponsor income is booked today; use the cash to shore up the resort's weakest operating bottleneck.";
+            if (eventName.StartsWith("Equipment breakdown", StringComparison.Ordinal))
+                return "The breakdown reduced uphill capacity and charged an emergency repair bill; service lift maintenance before the next crowd spike.";
+            return "Attendance is lighter today; avoid extra capacity spending and use the breathing room for maintenance.";
+        }
+
+        private void CloseSeasonForReview()
+        {
+            bool earned = CurrentChallengeComplete;
+            double cashBeforeReward = Cash;
+            double reward = earned ? 50000.0 : 0.0;
+            Cash += reward;
+            string completedChallenge = CurrentChallengeName;
+            string completedGoal = CurrentChallengeGoal;
+            double reputationDelta = Reputation - SeasonStartReputation;
+            LastSeasonReview = "SEASON " + (SeasonsCompleted + 1) + " COMPLETE  ·  " + (earned ? "CHALLENGE CLEARED" : "CHALLENGE INCOMPLETE") + "\n" +
+                (earned ? completedChallenge + " award  +" + LoanBook.FormatMoney(reward) + "\n" : completedChallenge + " missed: " + completedGoal + "\n") +
+                "Guests welcomed  " + SeasonGuests.ToString("N0") + "     Revenue  " + LoanBook.FormatMoney(SeasonRevenue) + "\n" +
+                "Cash change  " + LoanBook.FormatMoney(cashBeforeReward - SeasonStartCash) + "     Best day  " + LoanBook.FormatMoney(BestDayNet) + "\n" +
+                "Construction  " + SeasonRunsBuilt + " trails · " + SeasonLiftsBuilt + " lifts · " + SeasonCannonsBuilt + " snow lances · " + LoanBook.FormatMoney(SeasonInvestment) + " invested\n" +
+                "Best event day  " + (SeasonBestEvent.Length == 0 ? "none" : SeasonBestEvent + " (" + LoanBook.FormatMoney(BestEventNet) + " net)") + "\n" +
+                "Hardest event day  " + (SeasonWorstEvent.Length == 0 ? "none" : SeasonWorstEvent + " (" + LoanBook.FormatMoney(WorstEventNet) + " net)") + "\n" +
+                "Peak daily crowd  " + PeakGuests.ToString("N0") + "     Peak snow  " + Math.Round(PeakSnowpackThisSeason) + " cm\n" +
+                "Guest reputation  " + Math.Round(SeasonStartReputation) + " → " + Math.Round(Reputation) + " (" + (reputationDelta >= 0 ? "+" : "") + reputationDelta.ToString("0.0") + ")";
+            SeasonsCompleted++;
+            LastSeasonReview += "\n\nNEXT SEASON  ·  " + CurrentChallengeName + "\n" + CurrentChallengeGoal;
+            SeasonReviewPending = true;
+            SeasonClosedByPlayer = false;
+            Message = earned ? "Season complete. Challenge award: " + LoanBook.FormatMoney(reward) + "." : "Season complete. Review the challenge and prepare for next winter.";
+        }
+
+        public bool StartNextSeason()
+        {
+            if (!SeasonReviewPending || Bankruptcy)
+                return false;
+            bool manuallyClosed = SeasonClosedByPlayer;
+            for (int i = 0; i < Lifts.Count; i++)
+            {
+                if (_preCloseLiftStates.TryGetValue(Lifts[i].Id, out bool wasOpen))
+                    Lifts[i].IsOpen = wasOpen;
+                else if (manuallyClosed)
+                    Lifts[i].IsOpen = true;
+            }
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                if (_preCloseRunStates.TryGetValue(Runs[i].Id, out bool wasOpen))
+                    Runs[i].IsOpen = wasOpen && Runs[i].SnowDepthCm >= 24.0;
+                else if (manuallyClosed)
+                    Runs[i].IsOpen = !Runs[i].AutoClosedForSnow && Runs[i].SnowDepthCm >= 24.0;
+            }
+            _preCloseLiftStates.Clear();
+            _preCloseRunStates.Clear();
+            SeasonReviewPending = false;
+            SeasonChallengeServedRun = false;
+            SeasonClosedByPlayer = false;
+            SeasonComplete = SnowpackCm <= SeasonCloseSnowpackCm;
+            // Calendar and accumulated snow continue naturally; never reset the mountain to fake a new winter.
+            for (int i = 0; i < SnowCannons.Count; i++)
+            {
+                SnowCannons[i].SnowStockCm = 0.0;
+                SnowCannons[i].IsOperating = false;
+            }
+            SeasonGuests = 0.0;
+            SeasonRevenue = 0.0;
+            SeasonStartCash = Cash;
+            SeasonStartReputation = Reputation;
+            PeakSnowpackThisSeason = SnowpackCm;
+            PeakGuests = 0.0;
+            BestDayNet = 0.0;
+            SeasonInvestment = 0.0;
+            SeasonRunsBuilt = 0;
+            SeasonLiftsBuilt = 0;
+            SeasonCannonsBuilt = 0;
+            BestEventNet = 0.0;
+            WorstEventNet = 0.0;
+            SeasonBestEvent = string.Empty;
+            SeasonWorstEvent = string.Empty;
+            LastDemand = 0.0;
+            LastCapacity = 0.0;
+            for (int i = 0; i < Runs.Count; i++)
+                Runs[i].VisitsYesterday = 0.0;
+            Weather.StartNewWinter(CalendarDay);
+            Message = "Season " + (SeasonsCompleted + 1) + " has opened. New challenge: " + CurrentChallengeName + ".";
+            return true;
+        }
+
+        private void TrackSeason(double guests, double revenue)
+        {
+            SeasonGuests += guests;
+            SeasonRevenue += revenue;
+        }
+
+        private string BuildHeadline(DayReport report)
+        {
+            if (SeasonComplete)
+                return "Off-season: resort bills and loan payments are paused; cash is protected while the calendar advances.";
+            if (Weather.Current == WeatherKind.PowderDump)
+                return "Powder day: " + report.Guests.ToString("N0") + " skiers showed up.";
+            if (Weather.Current == WeatherKind.Storm)
+                return "Storm day, crowds stayed home.";
+            if (report.RunsServed == 0)
+                return "No lift-accessible terrain open. Fix your lift network!";
+            if (report.Guests > report.Capacity * 0.92 && report.Capacity > 10.0)
+                return "Lift queues are long - add uphill capacity.";
+            if (report.Net > 20000.0)
+                return "Strong day on the mountain.";
+            if (report.Net < 0.0)
+                return "Loss today. Check payroll and grooming spend.";
+            return "A steady day at the resort.";
+        }
+
+        /// <summary>Recomputes which runs a lift can reach, without advancing the day.</summary>
+        public void RefreshServedRuns()
+        {
+            UpdateServedRuns();
+        }
+
+        private void UpdateServedRuns()
+        {
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                bool served = false;
+                for (int j = 0; j < Lifts.Count; j++)
+                {
+                    Lift lift = Lifts[j];
+                    if (!lift.IsOpen)
+                        continue;
+                    double dx = lift.TopX - run.TopX;
+                    double dz = lift.TopZ - run.TopZ;
+                    if (dx * dx + dz * dz < 140.0 * 140.0)
+                    {
+                        served = true;
+                        break;
+                    }
+                }
+                run.Served = served;
+            }
+            // The opening-season objective is a milestone: record successful lift service
+            // when the player creates it, even if later weather closes the trail.
+            if (CurrentChallengeId == 0 && Runs.Count >= 3 && SkiableRuns >= 3)
+                SeasonChallengeServedRun = true;
+        }
+
+        private void GroomRuns(out double totalCost, out int groomedCount)
+        {
+            totalCost = 0.0;
+            groomedCount = 0;
+            if (SeasonComplete)
+                return;
+
+            // Snow quality decays from yesterday's traffic and today's weather.
+            double fresh = 0.0;
+            switch (Weather.Current)
+            {
+                case WeatherKind.PowderDump: fresh = 10.0; break;
+                case WeatherKind.Flurries: fresh = 4.0; break;
+                case WeatherKind.Storm: fresh = 5.5; break;
+                case WeatherKind.Overcast: fresh = 1.0; break;
+                case WeatherKind.WarmSpell: fresh = -5.0; break;
+                default: fresh = -11.0; break;
+            }
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                double traffic = run.VisitsYesterday / Math.Max(160.0, run.LengthM) * 12.0;
+                double sun = 1.3;
+                run.SnowQuality = MathUtil.Clamp(run.SnowQuality - traffic - sun + fresh, 8.0, 100.0);
+            }
+
+            int slots = (GroomerUnits + Tech.ExtraGroomers) * 2;
+            List<Run> candidates = new List<Run>();
+            for (int i = 0; i < Runs.Count; i++)
+                if (Runs[i].AutoGroom && Runs[i].SnowQuality < 93.0)
+                    candidates.Add(Runs[i]);
+            candidates.Sort((a, b) => a.SnowQuality.CompareTo(b.SnowQuality));
+
+            for (int i = 0; i < candidates.Count && slots > 0; i++)
+            {
+                Run run = candidates[i];
+                double cost = 320.0 + run.LengthM * 1.7;
+                if (Cash - totalCost < cost * 2.0)
+                    continue;
+                totalCost += cost;
+                groomedCount++;
+                slots--;
+                run.SnowQuality = MathUtil.Clamp(run.SnowQuality + 22.0, 0.0, 100.0);
+                run.SnowQuality = Math.Min(run.SnowQuality, 97.0);
+            }
+            // The cost is charged once, together with the rest of the day's operating costs.
+        }
+
+        private double Snowmaking()
+        {
+            for (int i = 0; i < SnowCannons.Count; i++)
+            {
+                SnowCannons[i].IsOperating = false;
+                SnowCannons[i].ProductionLastDayCm = 0.0;
+            }
+            if (SeasonComplete || !Tech.SnowmakingUnlocked || !SnowmakingEnabled)
+                return 0.0;
+            // Both machine families need a cold wet bulb; high winds stop production to limit drift.
+            if (Weather.WetBulbTemperature > Tech.SnowmakingMaxTemperature)
+                return 0.0;
+            double spent = 0.0;
+            double temperatureEfficiency = MathUtil.Clamp((-Weather.WetBulbTemperature - 1.0) / 8.0, 0.15, 1.0);
+            for (int i = 0; i < SnowCannons.Count; i++)
+            {
+                SnowCannon cannon = SnowCannons[i];
+                SnowGunSpec spec = SnowGunSpec.Get(cannon.Type);
+                if (cannon.SnowStockCm >= spec.MaxSnowStockCm || cannon.CoverageRangeM <= 0.0 || FindNearestRun(cannon, null) == null)
+                    continue;
+                if (Weather.WindSpeedKph > spec.WindLimitKph)
+                    continue;
+                double windEfficiency = MathUtil.Clamp(1.0 - Weather.WindSpeedKph / (spec.WindLimitKph * 1.75), 0.22, 1.0);
+                double elevationEfficiency = MathUtil.Clamp(0.96 + cannon.ElevationM / 2400.0 * 0.12, 0.9, 1.14);
+                double pressureUpgrade = cannon.Type == SnowGunType.FanGun && Tech.HighPressureFansUnlocked ? 1.25 : 1.0;
+                double production = spec.ProductionPerDayCm * temperatureEfficiency * windEfficiency * elevationEfficiency * pressureUpgrade;
+                production = Math.Min(production, spec.MaxSnowStockCm - cannon.SnowStockCm);
+                double waterNeeded = production * spec.WaterPerSnowCm;
+                if (waterNeeded > SnowmakingWaterM3 && spec.WaterPerSnowCm > 0.0)
+                {
+                    production = SnowmakingWaterM3 / spec.WaterPerSnowCm;
+                    waterNeeded = SnowmakingWaterM3;
+                }
+                if (production <= 0.05)
+                    continue;
+                double cost = (420.0 + production * spec.PowerCostPerSnowCm + waterNeeded * 8.0) *
+                    (cannon.Type == SnowGunType.FanGun ? Tech.SnowmakingCostMultiplier : 1.0);
+                if (Cash - spent < cost)
+                    continue;
+                spent += cost;
+                SnowmakingWaterM3 = Math.Max(0.0, SnowmakingWaterM3 - waterNeeded);
+                SnowmakingWaterUsedTodayM3 += waterNeeded;
+                SnowmakingProducedTodayCm += production;
+                cannon.WaterUsedM3 += waterNeeded;
+                cannon.SnowStockCm += production;
+                cannon.ProductionLastDayCm = production;
+                cannon.IsOperating = true;
+                SnowmakingMachinesOperatingToday++;
+                SnowpackCm = Math.Max(0.0, SnowpackCm + production * 0.025);
+                if (SnowmakingWaterM3 <= 0.001)
+                    break;
+            }
+            return spent;
+        }
+
+        private void RollResortEvent(out string name, out double demandFactor, out double capacityFactor,
+            out double cost, out double revenue)
+        {
+            name = string.Empty;
+            demandFactor = 1.0;
+            capacityFactor = 1.0;
+            cost = 0.0;
+            revenue = 0.0;
+            if (SeasonComplete)
+                return;
+            bool scheduledEvent = SeasonDay % 27 == 0;
+            if (!scheduledEvent && Rng.NextFloat() > 0.035f)
+                return;
+
+            int roll = scheduledEvent ? ((SeasonDay / 27) - 1) % 7 : (int)(Rng.NextFloat() * 7f);
+            switch (roll)
+            {
+                case 0:
+                    name = "School holiday · family traffic up";
+                    demandFactor = 1.22;
+                    break;
+                case 1:
+                    name = "Powder festival · strong turnout";
+                    demandFactor = SnowpackCm >= 55.0 ? 1.30 : 1.08;
+                    break;
+                case 2:
+                    name = "Local race · lift queues build";
+                    demandFactor = 1.18;
+                    cost = 4200.0;
+                    break;
+                case 3:
+                    name = "High wind · lift service slowed";
+                    capacityFactor = 0.78;
+                    break;
+                case 4:
+                    name = "Gear demo · sponsor contribution";
+                    demandFactor = 1.08;
+                    revenue = 8500.0;
+                    break;
+                case 5:
+                    name = "Equipment breakdown · emergency repair";
+                    capacityFactor = 0.72;
+                    cost = 6800.0;
+                    break;
+                default:
+                    name = "Quiet weekday · lighter crowds";
+                    demandFactor = 0.82;
+                    break;
+            }
+        }
+
+        private static string EventNameForIndex(int index)
+        {
+            switch (index)
+            {
+                case 0: return "School holiday";
+                case 1: return "Powder festival";
+                case 2: return "Local race";
+                case 3: return "High wind";
+                case 4: return "Gear demo";
+                case 5: return "Equipment breakdown";
+                default: return "Quiet weekday";
+            }
+        }
+
+        private void ApplyNaturalSnowfallAndMelt()
+        {
+            double snowfall = Weather.Temperature <= 0.0 ? Weather.FreshSnowCm * 0.42 : 0.0;
+            double melt = Math.Max(0.0, Weather.Temperature) * 0.72;
+            if (Weather.Current == WeatherKind.Rain)
+                melt += 4.5;
+            else if (Weather.Current == WeatherKind.WarmSpell)
+                melt += 1.5;
+            SnowpackCm = Math.Max(0.0, SnowpackCm + snowfall - melt);
+
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                double runMelt = melt + Math.Max(0.0, run.VisitsYesterday / Math.Max(160.0, run.LengthM) * 0.55);
+                if (Tech.AvalancheControl && Weather.Current == WeatherKind.Storm && run.Served)
+                    runMelt *= 0.55;
+                run.SnowDepthCm = Math.Max(0.0, run.SnowDepthCm + snowfall * 0.82 - runMelt);
+                if (SeasonComplete)
+                    continue;
+                if (run.SnowDepthCm < 24.0 && run.IsOpen)
+                {
+                    run.IsOpen = false;
+                    run.AutoClosedForSnow = true;
+                    run.SnowQuality = Math.Min(run.SnowQuality, 18.0);
+                }
+                else if (run.AutoClosedForSnow && run.SnowDepthCm >= 36.0)
+                {
+                    run.IsOpen = true;
+                    run.AutoClosedForSnow = false;
+                }
+            }
+        }
+
+        private void SpreadSnowmakingPiles()
+        {
+            int passesRemaining = (GroomerUnits + Tech.ExtraGroomers) * Tech.SnowmakingSlotsPerGroomer;
+            if (passesRemaining <= 0 || SnowCannons.Count == 0 || Runs.Count == 0)
+                return;
+
+            for (int c = 0; c < SnowCannons.Count && passesRemaining > 0; c++)
+            {
+                SnowCannon cannon = SnowCannons[c];
+                while (cannon.SnowStockCm >= 12.0 && passesRemaining > 0)
+                {
+                    Run target = FindNearestRun(cannon, null);
+                    if (target == null)
+                        break;
+                    double moved = Math.Min(28.0, cannon.SnowStockCm);
+                    cannon.SnowStockCm -= moved;
+                    target.SnowDepthCm += moved * 0.24;
+                    target.SnowQuality = Math.Min(96.0, target.SnowQuality + Tech.SnowmakingQualityGain);
+                    passesRemaining--;
+                }
+            }
+        }
+
+        private Run FindNearestRun(SnowCannon cannon, Run excluded)
+        {
+            Run nearest = null;
+            double range = cannon.CoverageRangeM > 0.0 ? cannon.CoverageRangeM : 105.0;
+            double nearestDistance = range * range;
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                if (run == excluded || !run.IsOpen)
+                    continue;
+                double distance = DistanceSquaredToRun(cannon.X, cannon.Z, run);
+                if (distance < nearestDistance)
+                {
+                    nearestDistance = distance;
+                    nearest = run;
+                }
+            }
+            return nearest;
+        }
+
+        public Run GetSnowGunCoveredRun(SnowCannon cannon)
+        {
+            return cannon == null ? null : FindNearestRun(cannon, null);
+        }
+
+        private static double DistanceSquaredToRun(double x, double z, Run run)
+        {
+            double dx = run.BottomX - run.TopX;
+            double dz = run.BottomZ - run.TopZ;
+            double lengthSquared = dx * dx + dz * dz;
+            double t = lengthSquared <= 0.001 ? 0.0 : MathUtil.Clamp(((x - run.TopX) * dx + (z - run.TopZ) * dz) / lengthSquared, 0.0, 1.0);
+            double px = run.TopX + dx * t;
+            double pz = run.TopZ + dz * t;
+            double ox = x - px;
+            double oz = z - pz;
+            return ox * ox + oz * oz;
+        }
+
+        // ---- Read-only helpers for the UI ------------------------------------
+
+        public double AverageSnowQuality
+        {
+            get
+            {
+                if (Runs.Count == 0)
+                    return 0.0;
+                double sum = 0.0;
+                for (int i = 0; i < Runs.Count; i++)
+                    sum += Runs[i].SnowQuality;
+                return sum / Runs.Count;
+            }
+        }
+
+        public double PeakSnowpackThisSeason = 120.0;
+
+        public double AverageLiftCondition
+        {
+            get
+            {
+                if (Lifts.Count == 0) return 0.0;
+                double total = 0.0;
+                for (int i = 0; i < Lifts.Count; i++) total += Lifts[i].Condition;
+                return total / Lifts.Count;
+            }
+        }
+
+        public double AverageSnowDepthCm
+        {
+            get
+            {
+                if (Runs.Count == 0)
+                    return SnowpackCm;
+                double sum = 0.0;
+                for (int i = 0; i < Runs.Count; i++)
+                    sum += Runs[i].SnowDepthCm;
+                return sum / Runs.Count;
+            }
+        }
+
+        public int SkiableRuns
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < Runs.Count; i++)
+                    if (Runs[i].IsOpen && Runs[i].Served && Runs[i].SnowQuality > 25.0 && Runs[i].SnowDepthCm >= 24.0)
+                        count++;
+                return count;
+            }
+        }
+
+        public double TotalVertical
+        {
+            get
+            {
+                double best = 0.0;
+                for (int i = 0; i < Lifts.Count; i++)
+                    if (Lifts[i].IsOpen && Lifts[i].VerticalM > best)
+                        best = Lifts[i].VerticalM;
+                return best;
+            }
+        }
+
+        public double DailyFixedCosts
+        {
+            get
+            {
+                if (SeasonComplete)
+                    return 0.0;
+                double staff = Staff * StaffDailyWage;
+                double lifts = 0.0;
+                for (int i = 0; i < Lifts.Count; i++)
+                    lifts += Lifts[i].DailyUpkeep;
+                double interest = 0.0;
+                for (int i = 0; i < Loans.Loans.Count; i++)
+                    interest += Loans.Loans[i].DailyInterest;
+                return staff + lifts + interest + MarketingSpend;
+            }
+        }
+
+        public int MaxGroomSlots
+        {
+            get { return GroomerUnits * 2; }
+        }
+
+        public Run FindRun(int id)
+        {
+            for (int i = 0; i < Runs.Count; i++)
+                if (Runs[i].Id == id)
+                    return Runs[i];
+            return null;
+        }
+
+        public Lift FindLift(int id)
+        {
+            for (int i = 0; i < Lifts.Count; i++)
+                if (Lifts[i].Id == id)
+                    return Lifts[i];
+            return null;
+        }
+    }
+}

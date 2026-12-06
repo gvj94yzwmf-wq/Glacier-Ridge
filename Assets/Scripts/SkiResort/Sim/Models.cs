@@ -149,6 +149,10 @@ namespace AlpineResort.Sim
         public double LengthM;
         public double VerticalM;
         public double SteepnessDeg;
+        // Populated from the sampled terrain profile for newly carved trails. Zero keeps
+        // older saves on their original rating until they are rebuilt by the player.
+        public double AveragePitchPercent;
+        public double Steepest30mPitchPercent;
         public double SnowQuality = 94.0;
         public double SnowDepthCm = 95.0;
         public bool IsOpen = true;
@@ -168,12 +172,23 @@ namespace AlpineResort.Sim
         {
             get
             {
+                if (AveragePitchPercent > 0.0 && Steepest30mPitchPercent > 0.0)
+                    return TrailRatingLabel(AveragePitchPercent, Steepest30mPitchPercent);
                 double d = Difficulty;
                 if (d < 0.25) return "Green";
                 if (d < 0.5) return "Blue";
                 if (d < 0.78) return "Black";
                 return "Double Black";
             }
+        }
+
+        public static string TrailRatingLabel(double averagePitchPercent, double steepest30mPitchPercent)
+        {
+            if (averagePitchPercent < 15.0 && steepest30mPitchPercent < 22.0)
+                return "Green Circle";
+            if (averagePitchPercent < 25.0 && steepest30mPitchPercent < 35.0)
+                return "Blue Square";
+            return "Black Diamond";
         }
 
         /// <summary>Runs that are steep and well groomed draw skiers; quality dominates.</summary>

@@ -1103,6 +1103,9 @@ namespace AlpineResort.UI
                 Game.SetSnowCoverageOverlay(!Game.SnowCoverageOverlay);
             GUILayout.Label("cyan = covered  ·  amber = no open piste in range", _small);
             GUILayout.EndHorizontal();
+            if (GUILayout.Button(Game.ResortNetworkOverlay ? "HIDE LIFT + TRAIL NETWORK" : "SHOW LIFT + TRAIL NETWORK", _smallButton, GUILayout.Height(28f)))
+                Game.SetResortNetworkOverlay(!Game.ResortNetworkOverlay);
+            GUILayout.Label("blue = open lift  ·  green = served trail  ·  amber = unserved  ·  grey = closed", _small);
             if (sim.SnowCannons.Count > 0)
             {
                 GUILayout.Label("MACHINE SERVICE", _label);
@@ -1198,6 +1201,9 @@ namespace AlpineResort.UI
                             if (sim.Lifts[i].IsOpen && Vector2.Distance(liftTop, proposedTop) <= 140f) { liftServed = true; break; }
                         }
                         GUILayout.Label(liftServed ? "Access preview · lift-served by an existing open lift; adds trail choice." : "Access preview · UNSERVED; guests earn nothing here until an open lift reaches within 140 m of the trail top.", _small);
+                        GUILayout.Label("GRADE PREVIEW · " + Game.PendingRunRating + "  ·  average pitch " +
+                            Game.PendingRunAveragePitchPercent.ToString("0.0") + "%  ·  steepest 30 m " +
+                            Game.PendingRunSteepest30mPitchPercent.ToString("0.0") + "%", _small);
                     }
                     else if (Game.Tool != BuildTool.SnowCannon)
                     {
@@ -1906,13 +1912,10 @@ namespace AlpineResort.UI
 
         private static Color DifficultyColor(string label)
         {
-            switch (label)
-            {
-                case "Green": return new Color(0.5f, 0.95f, 0.6f);
-                case "Blue": return new Color(0.55f, 0.75f, 1f);
-                case "Black": return new Color(0.9f, 0.9f, 0.95f);
-                default: return new Color(1f, 0.55f, 0.5f);
-            }
+            if (label.StartsWith("Green")) return new Color(0.5f, 0.95f, 0.6f);
+            if (label.StartsWith("Blue")) return new Color(0.55f, 0.75f, 1f);
+            if (label == "Black" || label == "Black Diamond") return new Color(0.9f, 0.9f, 0.95f);
+            return new Color(1f, 0.55f, 0.5f);
         }
     }
 }

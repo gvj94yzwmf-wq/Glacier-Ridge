@@ -64,6 +64,9 @@ namespace AlpineResort.Game
         private Transform _snowCannonRoot;
         private Transform _snowCoverageRoot;
         private Material _coverageMaterial;
+        private Transform _networkOverlayRoot;
+        private Material _networkOverlayMaterial;
+        private bool _networkOverlayEnabled;
 
         private readonly Dictionary<int, RunVisual> _runs = new Dictionary<int, RunVisual>();
         private readonly Dictionary<int, LiftVisual> _lifts = new Dictionary<int, LiftVisual>();
@@ -463,6 +466,70 @@ namespace AlpineResort.Game
             }
         }
 
+        public void SetResortNetworkOverlay(bool visible, ResortSim sim)
+        {
+            _networkOverlayEnabled = visible;
+            RebuildResortNetworkOverlay(sim);
+        }
+
+        private void RebuildResortNetworkOverlay(ResortSim sim)
+        {
+            if (_networkOverlayRoot != null)
+            {
+                if (Application.isPlaying) Destroy(_networkOverlayRoot.gameObject);
+                else DestroyImmediate(_networkOverlayRoot.gameObject);
+                _networkOverlayRoot = null;
+            }
+            if (!_networkOverlayEnabled || sim == null)
+                return;
+
+            GameObject root = new GameObject("Lift and trail network overlay");
+            root.transform.SetParent(transform, false);
+            _networkOverlayRoot = root.transform;
+            if (_networkOverlayMaterial == null)
+                _networkOverlayMaterial = MeshKit.Unlit(Color.white);
+
+            for (int i = 0; i < sim.Runs.Count; i++)
+            {
+                Run run = sim.Runs[i];
+                RunVisual visual;
+                if (!_runs.TryGetValue(run.Id, out visual) || visual.Path == null || visual.Path.Count < 2)
+                    continue;
+                Color color = !run.IsOpen ? new Color(0.55f, 0.58f, 0.62f, 0.94f)
+                    : run.Served ? new Color(0.28f, 0.94f, 0.56f, 0.98f)
+                    : new Color(1f, 0.64f, 0.23f, 0.98f);
+                CreateNetworkLine("Trail " + run.Name, visual.Path, run.IsOpen ? 5f : 3.5f, color);
+            }
+
+            for (int i = 0; i < sim.Lifts.Count; i++)
+            {
+                Lift lift = sim.Lifts[i];
+                List<Vector3> cable = BuildLiftCable(
+                    new Vector3(lift.BaseX, 0f, lift.BaseZ), new Vector3(lift.TopX, 0f, lift.TopZ), 24);
+                Color color = lift.IsOpen ? new Color(0.28f, 0.78f, 1f, 0.98f) : new Color(0.55f, 0.58f, 0.62f, 0.94f);
+                CreateNetworkLine("Lift " + lift.Name, cable, lift.IsOpen ? 3.2f : 2.2f, color);
+            }
+        }
+
+        private void CreateNetworkLine(string objectName, List<Vector3> points, float width, Color color)
+        {
+            if (points == null || points.Count < 2)
+                return;
+            GameObject lineObject = new GameObject(objectName);
+            lineObject.transform.SetParent(_networkOverlayRoot, false);
+            LineRenderer line = lineObject.AddComponent<LineRenderer>();
+            line.useWorldSpace = true;
+            line.positionCount = points.Count;
+            line.SetPositions(points.ToArray());
+            line.widthMultiplier = width;
+            line.material = _networkOverlayMaterial;
+            line.startColor = color;
+            line.endColor = color;
+            line.numCapVertices = 2;
+            line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            line.receiveShadows = false;
+        }
+
         private LineRenderer CreateCoverageLine(string objectName, int pointCount, float width, Material material)
         {
             GameObject lineObject = new GameObject(objectName);
@@ -584,13 +651,10 @@ namespace AlpineResort.Game
 
         private Material PostMaterial(string label)
         {
-            switch (label)
-            {
-                case "Green": return _postGreen;
-                case "Blue": return _postBlue;
-                case "Black": return _postBlack;
-                default: return _postDouble;
-            }
+            if (label.StartsWith("Green")) return _postGreen;
+            if (label.StartsWith("Blue")) return _postBlue;
+            if (label == "Black" || label == "Black Diamond") return _postBlack;
+            return _postDouble;
         }
 
         private Mesh BuildRibbon(List<Vector3> path, float width)
@@ -865,6 +929,8 @@ namespace AlpineResort.Game
 
             if (addedRun && rebuildForest && _terrain != null)
                 _terrain.ScatterTrees(_paths);
+            if (_networkOverlayEnabled)
+                RebuildResortNetworkOverlay(sim);
         }
 
         private void UpdateRunAppearance(RunVisual visual)

@@ -184,6 +184,9 @@ namespace AlpineResort.Game
         public Vector3 CursorPoint;
         public bool CursorOnTerrain;
         public float PendingCost;
+        public float PendingRunAveragePitchPercent;
+        public float PendingRunSteepest30mPitchPercent;
+        public string PendingRunRating = "";
         public float SnowCannonYaw;
         public string PendingWarning = "";
         public string PendingAdvisory = "";
@@ -195,6 +198,7 @@ namespace AlpineResort.Game
         public float SnowParticleScale { get; private set; } = 1f;
         public bool CinematicLookEnabled { get; private set; } = true;
         public bool SnowCoverageOverlay { get; private set; }
+        public bool ResortNetworkOverlay { get; private set; }
 
         private LineRenderer _previewLine;
         private GameObject _firstMarker;
@@ -232,6 +236,7 @@ namespace AlpineResort.Game
         private float _sessionSeconds;
         private float _autosaveTimer;
         private int _focusLiftIndex = -1;
+        private readonly List<float> _trailDistanceScratch = new List<float>(128);
         private const string PendingMountainKey = "GlacierRidge.PendingMountain";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -514,6 +519,8 @@ namespace AlpineResort.Game
             Visuals = visualsObject.AddComponent<ResortVisuals>();
             Visuals.Initialize(Terrain);
             Visuals.SetSeasonalState((float)Sim.SeasonalSnowCoverage);
+            if (ResortNetworkOverlay)
+                Visuals.SetResortNetworkOverlay(true, Sim);
 
             Orbit = GameCamera.GetComponent<OrbitCamera>();
             if (Orbit == null)
@@ -598,6 +605,13 @@ namespace AlpineResort.Game
             SnowCoverageOverlay = enabled;
             if (Visuals != null && Sim != null)
                 Visuals.SetSnowCoverageOverlay(enabled, Sim);
+        }
+
+        public void SetResortNetworkOverlay(bool enabled)
+        {
+            ResortNetworkOverlay = enabled;
+            if (Visuals != null && Sim != null)
+                Visuals.SetResortNetworkOverlay(enabled, Sim);
         }
 
         public void SetCinematicLook(bool enabled)
@@ -1025,7 +1039,7 @@ namespace AlpineResort.Game
         private void SeedRun(Vector3 top, Vector3 bottom, int index)
         {
             bottom.y = 0f;
-            List<Vector3> path = Visuals.BuildPath(top, bottom);
+            List<Vector3> path = Visuals.BuildPath(top, bottom, 96);
             float length, vertical, steepness;
             ResortVisuals.MeasurePath(path, out length, out vertical, out steepness);
             if (vertical < 30f)
@@ -1036,7 +1050,12 @@ namespace AlpineResort.Game
             Run run;
             string error;
             if (Sim.TryBuildRun(top.x, top.z, bottom.x, bottom.z, length, vertical, steepness, true, out run, out error))
+            {
+                MeasureTrailPitchProfile(path, out float averagePitch, out float steepest30mPitch);
+                run.AveragePitchPercent = averagePitch;
+                run.Steepest30mPitchPercent = steepest30mPitch;
                 Visuals.AddRun(run);
+            }
             else
                 Debug.LogWarning("Could not seed run " + index + ": " + error);
         }
@@ -1517,6 +1536,9 @@ namespace AlpineResort.Game
             if (_buildBoundary != null)
                 _buildBoundary.SetActive(true);
 
+            PendingRunAveragePitchPercent = 0f;
+            PendingRunSteepest30mPitchPercent = 0f;
+            PendingRunRating = "";
             CursorOnTerrain = TryGetCursorPoint(out CursorPoint);
             if (AwaitingBuildConfirmation)
             {
@@ -1577,7 +1599,7 @@ namespace AlpineResort.Game
                 bool liftTool = Tool == BuildTool.Lift;
                 List<Vector3> path = liftTool
                     ? ResortVisuals.BuildLiftCable(FirstPoint, CursorPoint, 24)
-                    : Visuals.BuildPath(FirstPoint, CursorPoint, 18);
+                    : Visuals.BuildPath(FirstPoint, CursorPoint, 96);
                 _previewLine.positionCount = path.Count;
                 _previewLine.SetPositions(path.ToArray());
 
@@ -1589,6 +1611,10 @@ namespace AlpineResort.Game
                 if (Tool == BuildTool.Run)
                 {
                     PendingCost = (float)(length * 24.0 + vertical * 42.0 + 8000.0);
+                    MeasureTrailPitchProfile(path, out float averagePitch, out float steepest30mPitch);
+                    PendingRunAveragePitchPercent = averagePitch;
+                    PendingRunSteepest30mPitchPercent = steepest30mPitch;
+                    PendingRunRating = Run.TrailRatingLabel(averagePitch, steepest30mPitch);
                     PendingWarning = !PathInsidePlayableSlope(path) ? "Keep the run on the marked skiable mountain face."
                         : vertical < 18f
                         ? "Too flat: needs 18 m of vertical drop."
@@ -1657,6 +1683,58 @@ namespace AlpineResort.Game
                 return "No open trail top is within 140 m; this lift will initially serve no open runs.";
             return "Connects to " + reachableOpenRuns + " currently open trail" +
                 (reachableOpenRuns == 1 ? " top." : " tops.");
+        }
+
+        private void MeasureTrailPitchProfile(List<Vector3> path, out float averagePitchPercent, out float steepest30mPitchPercent)
+        {
+            averagePitchPercent = 0f;
+            steepest30mPitchPercent = 0f;
+            if (path == null || path.Count < 2)
+                return;
+
+            float worldToMeters = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
+                ? AlpineTerrain.StrattonWorldToMeters : 1f;
+            _trailDistanceScratch.Clear();
+            _trailDistanceScratch.Add(0f);
+            float horizontalMeters = 0f;
+            for (int i = 1; i < path.Count; i++)
+            {
+                Vector2 flatDelta = new Vector2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+                horizontalMeters += flatDelta.magnitude * worldToMeters;
+                _trailDistanceScratch.Add(_trailDistanceScratch[i - 1] + Vector3.Distance(path[i - 1], path[i]) * worldToMeters);
+            }
+
+            if (horizontalMeters > 0.01f)
+                averagePitchPercent = Mathf.Abs(path[path.Count - 1].y - path[0].y) * worldToMeters / horizontalMeters * 100f;
+
+            float totalLengthMeters = _trailDistanceScratch[_trailDistanceScratch.Count - 1];
+            float windowMeters = Mathf.Min(30f, totalLengthMeters);
+            if (windowMeters < 0.01f)
+                return;
+
+            int endIndex = 1;
+            for (int startIndex = 0; startIndex < path.Count - 1; startIndex++)
+            {
+                float targetDistance = _trailDistanceScratch[startIndex] + windowMeters;
+                if (targetDistance > totalLengthMeters + 0.001f)
+                    break;
+
+                while (endIndex < _trailDistanceScratch.Count - 1 && _trailDistanceScratch[endIndex] < targetDistance)
+                    endIndex++;
+                int segmentIndex = Mathf.Max(startIndex + 1, endIndex);
+                float segmentStart = _trailDistanceScratch[segmentIndex - 1];
+                float segmentLength = Mathf.Max(0.001f, _trailDistanceScratch[segmentIndex] - segmentStart);
+                float t = Mathf.Clamp01((targetDistance - segmentStart) / segmentLength);
+                Vector3 endPoint = Vector3.Lerp(path[segmentIndex - 1], path[segmentIndex], t);
+                Vector2 horizontal = new Vector2(endPoint.x - path[startIndex].x, endPoint.z - path[startIndex].z);
+                float runMeters = horizontal.magnitude * worldToMeters;
+                float dropMeters = Mathf.Abs(endPoint.y - path[startIndex].y) * worldToMeters;
+                if (runMeters > 0.01f)
+                    steepest30mPitchPercent = Mathf.Max(steepest30mPitchPercent, dropMeters / runMeters * 100f);
+            }
+
+            if (steepest30mPitchPercent <= 0f)
+                steepest30mPitchPercent = averagePitchPercent;
         }
 
         public void AdjustPendingRoute()
@@ -1737,7 +1815,7 @@ namespace AlpineResort.Game
             float length, vertical, steepness;
             List<Vector3> path = Tool == BuildTool.Lift
                 ? Visuals.BuildLiftRoute(FirstPoint, second, 24)
-                : Visuals.BuildPath(FirstPoint, second);
+                : Visuals.BuildPath(FirstPoint, second, Tool == BuildTool.Run ? 96 : 30);
             if (Tool != BuildTool.SnowCannon && !PathInsidePlayableSlope(path))
             {
                 SetStatus("That route leaves the playable ski face. Choose points inside the mountain boundary.", 6f);
@@ -1757,6 +1835,9 @@ namespace AlpineResort.Game
                     SetStatus(error, 6f);
                     return;
                 }
+                MeasureTrailPitchProfile(path, out float averagePitch, out float steepest30mPitch);
+                run.AveragePitchPercent = averagePitch;
+                run.Steepest30mPitchPercent = steepest30mPitch;
                 Visuals.AddRun(run);
                 Visuals.SyncResort(Sim, true);
                 Sim.RefreshServedRuns();

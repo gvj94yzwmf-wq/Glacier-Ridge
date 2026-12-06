@@ -1185,6 +1185,8 @@ namespace AlpineResort.UI
                         GUILayout.Label("Capacity " + Mathf.RoundToInt((float)liftPreview.RidersPerHour) + " riders/hr · upkeep " +
                             LoanBook.FormatMoney(liftPreview.UpkeepBase + liftPreview.UpkeepPerMeter * lineLength) + "/day · staff requirement " +
                             liftPreview.StaffRequired + "", _small);
+                        if (!string.IsNullOrEmpty(Game.PendingAdvisory))
+                            GUILayout.Label("ACCESS PREVIEW · " + Game.PendingAdvisory, _small);
                     }
                     else if (Game.Tool == BuildTool.Run)
                     {
@@ -1211,7 +1213,9 @@ namespace AlpineResort.UI
                             Mathf.RoundToInt(AlpineTerrain.SampleHeight(Game.PendingSecondPoint.x, Game.PendingSecondPoint.z)) + " m"
                         : "PREVIEW LOCKED  ·  " + Mathf.RoundToInt(Game.PendingSecondPoint.y) + " m elevation";
                     GUILayout.Label(confirmSummary, _label);
-                    GUILayout.Label(Game.PendingWarning.Length > 0 ? Game.PendingWarning : "The highlighted route and estimate are ready to build.", _small);
+                    GUILayout.Label(Game.PendingWarning.Length > 0 ? Game.PendingWarning
+                        : !string.IsNullOrEmpty(Game.PendingAdvisory) ? Game.PendingAdvisory
+                        : "The highlighted route and estimate are ready to build.", _small);
                     if (Game.Tool == BuildTool.Lift && GUILayout.Button("ADJUST TOP TERMINAL", _smallButton, GUILayout.Height(26f)))
                         Game.AdjustPendingRoute();
                 }
@@ -1688,7 +1692,9 @@ namespace AlpineResort.UI
             if (Game.AwaitingBuildConfirmation)
             {
                 string previewDetail = "ESTIMATE  " + LoanBook.FormatMoney(Game.PendingCost) +
-                    (Game.PendingWarning.Length > 0 ? "  ·  " + Game.PendingWarning : "  ·  click CONFIRM to build");
+                    (Game.PendingWarning.Length > 0 ? "  ·  " + Game.PendingWarning
+                    : !string.IsNullOrEmpty(Game.PendingAdvisory) ? "  ·  " + Game.PendingAdvisory
+                    : "  ·  click CONFIRM to build");
                 GUILayout.Label(previewDetail, _small);
                 if (bannerWidth < 420f)
                 {

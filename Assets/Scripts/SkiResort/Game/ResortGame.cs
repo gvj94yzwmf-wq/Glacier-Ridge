@@ -186,6 +186,7 @@ namespace AlpineResort.Game
         public float PendingCost;
         public float SnowCannonYaw;
         public string PendingWarning = "";
+        public string PendingAdvisory = "";
         public bool MenuOpen = true;
         public int CurrentSlot = -1;
         public bool SlotTransitionInProgress;
@@ -198,10 +199,12 @@ namespace AlpineResort.Game
         private LineRenderer _previewLine;
         private GameObject _firstMarker;
         private GameObject _cursorMarker;
+        private GameObject _buildBoundary;
         private GameObject _snowLancePreview;
         private GameObject _snowFanPreview;
         private Material _previewGood;
         private Material _previewBad;
+        private Material _previewAdvisory;
         private ParticleSystem _snowfall;
         private Light _sun;
         private Volume _cinematicVolume;
@@ -228,6 +231,7 @@ namespace AlpineResort.Game
         private double _loadedHours;
         private float _sessionSeconds;
         private float _autosaveTimer;
+        private int _focusLiftIndex = -1;
         private const string PendingMountainKey = "GlacierRidge.PendingMountain";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -851,6 +855,7 @@ namespace AlpineResort.Game
             _previewLine = preview.AddComponent<LineRenderer>();
             _previewGood = MeshKit.Unlit(new Color(0.25f, 0.95f, 0.5f));
             _previewBad = MeshKit.Unlit(new Color(0.95f, 0.28f, 0.28f));
+            _previewAdvisory = MeshKit.Unlit(new Color(1f, 0.68f, 0.18f));
             _previewLine.material = _previewGood;
             _previewLine.widthMultiplier = 1.6f;
             _previewLine.useWorldSpace = true;
@@ -859,12 +864,64 @@ namespace AlpineResort.Game
 
             _firstMarker = MeshKit.Create("Start marker", BuildMarkerMesh(), _previewGood, transform);
             _cursorMarker = MeshKit.Create("Cursor marker", BuildMarkerMesh(), _previewGood, transform);
+            _buildBoundary = MeshKit.Create("Playable mountain boundary", BuildPlayableBoundaryMesh(),
+                MeshKit.Unlit(new Color(0.42f, 0.83f, 0.98f)), transform);
+            _buildBoundary.SetActive(false);
+            MeshRenderer boundaryRenderer = _buildBoundary.GetComponent<MeshRenderer>();
+            boundaryRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            boundaryRenderer.receiveShadows = false;
             _firstMarker.SetActive(false);
             _cursorMarker.SetActive(false);
             _snowLancePreview = CreateSnowLancePreview();
             _snowLancePreview.SetActive(false);
             _snowFanPreview = CreateSnowFanPreview();
             _snowFanPreview.SetActive(false);
+        }
+
+        private static Mesh BuildPlayableBoundaryMesh()
+        {
+            Vector2 center;
+            float radiusX, radiusZ;
+            if (AlpineTerrain.ActiveProfile == MountainProfile.Stratton)
+            {
+                center = new Vector2(-150f, -75f);
+                radiusX = 565f * 1.02f;
+                radiusZ = 650f * 1.02f;
+            }
+            else
+            {
+                center = new Vector2(-270f, -520f);
+                radiusX = 670f * 1.01f;
+                radiusZ = 650f * 1.01f;
+            }
+
+            const int dashCount = 128;
+            const float dashFraction = 0.48f;
+            const float dashWidth = 1.5f;
+            MeshBuilder builder = new MeshBuilder();
+            for (int i = 0; i < dashCount; i++)
+            {
+                float angle = (i + 0.5f) * Mathf.PI * 2f / dashCount;
+                float halfAngle = Mathf.PI / dashCount * dashFraction;
+                Vector3 start = BoundaryPoint(center, radiusX, radiusZ, angle - halfAngle);
+                Vector3 end = BoundaryPoint(center, radiusX, radiusZ, angle + halfAngle);
+                Vector3 tangent = end - start;
+                tangent.y = 0f;
+                float length = tangent.magnitude;
+                if (length < 0.1f)
+                    continue;
+                Vector3 midpoint = (start + end) * 0.5f;
+                Quaternion rotation = Quaternion.LookRotation(tangent.normalized, Vector3.up);
+                builder.AddBox(midpoint, new Vector3(dashWidth, 0.22f, length), rotation);
+            }
+            return builder.ToMesh("Playable boundary dashes");
+        }
+
+        private static Vector3 BoundaryPoint(Vector2 center, float radiusX, float radiusZ, float angle)
+        {
+            float x = center.x + Mathf.Cos(angle) * radiusX;
+            float z = center.y + Mathf.Sin(angle) * radiusZ;
+            return new Vector3(x, AlpineTerrain.SampleHeight(x, z) + 2.4f, z);
         }
 
         private GameObject CreateSnowFanPreview()
@@ -1069,6 +1126,10 @@ namespace AlpineResort.Game
 
             if (keyboard.spaceKey.wasPressedThisFrame && !overUi && !(Skier != null && Skier.Active))
                 TogglePause();
+            if (!overUi && !(Skier != null && Skier.Active) && keyboard.homeKey.wasPressedThisFrame)
+                FocusBaseLodge();
+            if (!overUi && !(Skier != null && Skier.Active) && keyboard.tabKey.wasPressedThisFrame)
+                FocusNextLift();
             if (keyboard.digit1Key.wasPressedThisFrame)
                 SetSpeed(0);
             if (keyboard.digit2Key.wasPressedThisFrame)
@@ -1101,12 +1162,51 @@ namespace AlpineResort.Game
             if (keyboard.nKey.wasPressedThisFrame && !Paused)
                 AdvanceDay();
 #else
+            if (Input.GetKeyDown(KeyCode.Home) && !(Skier != null && Skier.Active))
+                FocusBaseLodge();
+            if (Input.GetKeyDown(KeyCode.Tab) && !(Skier != null && Skier.Active))
+                FocusNextLift();
             if (Tool == BuildTool.SnowCannon)
             {
                 if (Input.GetKeyDown(KeyCode.Q)) RotateSnowCannon(-15f);
                 if (Input.GetKeyDown(KeyCode.E)) RotateSnowCannon(15f);
             }
 #endif
+        }
+
+        private void FocusBaseLodge()
+        {
+            if (Orbit == null)
+                return;
+            Orbit.FocusOn(new Vector3(10f, AlpineTerrain.SampleHeight(10f, 180f) + 28f, 180f), 250f);
+            SetStatus("Camera focused on the base lodge. Press Tab to inspect lifts.", 5f);
+        }
+
+        private void FocusNextLift()
+        {
+            if (Orbit == null || Sim == null || Sim.Lifts.Count == 0)
+            {
+                SetStatus("Build a lift to use the lift focus shortcut.", 4f);
+                return;
+            }
+
+            for (int attempt = 0; attempt < Sim.Lifts.Count; attempt++)
+            {
+                _focusLiftIndex = (_focusLiftIndex + 1) % Sim.Lifts.Count;
+                Lift lift = Sim.Lifts[_focusLiftIndex];
+                if (!lift.IsOpen)
+                    continue;
+
+                float x = (lift.BaseX + lift.TopX) * 0.5f;
+                float z = (lift.BaseZ + lift.TopZ) * 0.5f;
+                float y = AlpineTerrain.SampleHeight(x, z) + 24f;
+                float distance = Mathf.Clamp((float)lift.LengthM * 0.55f, 170f, 470f);
+                Orbit.FocusOn(new Vector3(x, y, z), distance);
+                SetStatus("Camera focused on " + lift.Name + ".", 4f);
+                return;
+            }
+
+            SetStatus("All lifts are closed. Open one to focus its route.", 4f);
         }
 
         public void SetSpeed(int index)
@@ -1383,7 +1483,10 @@ namespace AlpineResort.Game
             HasFirstPoint = false;
             AwaitingBuildConfirmation = false;
             PendingWarning = "";
+            PendingAdvisory = "";
             PendingCost = 0f;
+            if (_buildBoundary != null)
+                _buildBoundary.SetActive(false);
             if (_previewLine != null)
                 _previewLine.positionCount = 0;
             if (_firstMarker != null)
@@ -1400,6 +1503,8 @@ namespace AlpineResort.Game
         {
             if (Tool == BuildTool.None)
             {
+                if (_buildBoundary != null)
+                    _buildBoundary.SetActive(false);
                 if (_cursorMarker != null)
                     _cursorMarker.SetActive(false);
                 if (_snowLancePreview != null)
@@ -1408,6 +1513,9 @@ namespace AlpineResort.Game
                     _snowFanPreview.SetActive(false);
                 return;
             }
+
+            if (_buildBoundary != null)
+                _buildBoundary.SetActive(true);
 
             CursorOnTerrain = TryGetCursorPoint(out CursorPoint);
             if (AwaitingBuildConfirmation)
@@ -1432,6 +1540,8 @@ namespace AlpineResort.Game
                 if (HasFirstPoint)
                     _firstMarker.transform.position = FirstPoint;
             }
+
+            PendingAdvisory = "";
 
             if (Tool == BuildTool.SnowCannon)
             {
@@ -1488,6 +1598,7 @@ namespace AlpineResort.Game
                 {
                     PendingCost = (float)LiftSpec.Get(ToolLiftKind).BuildCost(length);
                     List<Vector3> groundRoute = Visuals.BuildLiftRoute(FirstPoint, CursorPoint, 24);
+                    PendingAdvisory = GetLiftConnectionAdvisory(CursorPoint);
                     float rise = vertical;
                     PendingWarning = !PathInsidePlayableSlope(groundRoute) ? "Keep both terminals and the full lift line inside the skiable mountain boundary."
                         : length < 120f ? "Too short: a lift line needs at least 120 m. Move the terminals farther apart."
@@ -1500,7 +1611,8 @@ namespace AlpineResort.Game
                     PendingWarning = "Not enough cash for this construction.";
 
                 bool affordable = PendingCost <= Sim.Cash && PendingWarning.Length == 0;
-                Material material = affordable ? _previewGood : _previewBad;
+                Material material = !affordable ? _previewBad
+                    : PendingAdvisory.Length > 0 ? _previewAdvisory : _previewGood;
                 _previewLine.material = material;
                 _firstMarker.GetComponent<MeshRenderer>().sharedMaterial = material;
                 _cursorMarker.GetComponent<MeshRenderer>().sharedMaterial = material;
@@ -1527,12 +1639,33 @@ namespace AlpineResort.Game
             }
         }
 
+        private string GetLiftConnectionAdvisory(Vector3 proposedTop)
+        {
+            int reachableOpenRuns = 0;
+            for (int i = 0; i < Sim.Runs.Count; i++)
+            {
+                Run run = Sim.Runs[i];
+                if (!run.IsOpen)
+                    continue;
+                Vector2 proposed = new Vector2(proposedTop.x, proposedTop.z);
+                Vector2 runTop = new Vector2(run.TopX, run.TopZ);
+                if (Vector2.Distance(proposed, runTop) <= 140f)
+                    reachableOpenRuns++;
+            }
+
+            if (reachableOpenRuns == 0)
+                return "No open trail top is within 140 m; this lift will initially serve no open runs.";
+            return "Connects to " + reachableOpenRuns + " currently open trail" +
+                (reachableOpenRuns == 1 ? " top." : " tops.");
+        }
+
         public void AdjustPendingRoute()
         {
             if (!AwaitingBuildConfirmation || Tool == BuildTool.None)
                 return;
             AwaitingBuildConfirmation = false;
             PendingWarning = "";
+            PendingAdvisory = "";
             SetStatus(Tool == BuildTool.Lift
                 ? "Choose a new TOP terminal. Your selected base stays in place."
                 : "Move the preview and choose a new endpoint.", 6f);

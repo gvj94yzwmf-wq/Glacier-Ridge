@@ -66,8 +66,8 @@ namespace AlpineResort.Game
                 return null;
             }
             if (data.SchemaVersion == CurrentSchemaVersion
-                && !string.IsNullOrEmpty(data.SimulationChecksum)
-                && !string.Equals(data.SimulationChecksum, ComputeSimulationChecksum(data.Simulation), StringComparison.Ordinal))
+                && (string.IsNullOrEmpty(data.SimulationChecksum)
+                    || !string.Equals(data.SimulationChecksum, ComputeSimulationChecksum(data.Simulation), StringComparison.Ordinal)))
             {
                 LastLoadError = "This resort save failed its integrity check.";
                 return null;
@@ -83,7 +83,7 @@ namespace AlpineResort.Game
 
         public static void Save(ResortSlotData data)
         {
-            if (data == null || data.Slot < 0 || data.Slot >= SlotCount)
+            if (data == null || data.Simulation == null || data.Slot < 0 || data.Slot >= SlotCount)
                 return;
             data.SchemaVersion = CurrentSchemaVersion;
             data.SavedAt = DateTime.Now.ToString("MMM d, yyyy  h:mm tt");

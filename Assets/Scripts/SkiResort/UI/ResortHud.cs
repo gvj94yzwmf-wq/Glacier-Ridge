@@ -390,7 +390,8 @@ namespace AlpineResort.UI
                     if (GUI.Button(new Rect(card.x + card.width * 0.51f, buttonY, card.width * 0.45f - 14f, 38f), "NEW / REPLACE", _smallButton))
                         Game.BeginNewSlot(i, selected);
                 }
-                else if (GUI.Button(new Rect(card.x + 14f, buttonY, card.width - 28f, 38f), "CREATE NEW RESORT", _button))
+                else if (GUI.Button(new Rect(card.x + 14f, buttonY, card.width - 28f, 38f),
+                    string.IsNullOrEmpty(slotLoadError) ? "CREATE NEW RESORT" : "REPLACE DAMAGED SAVE", _button))
                 {
                     Game.BeginNewSlot(i, selected);
                 }

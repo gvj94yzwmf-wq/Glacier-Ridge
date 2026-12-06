@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 using AlpineResort.Sim;
 using AlpineResort.UI;
 using UnityEngine;
@@ -15,6 +17,7 @@ namespace AlpineResort.Game
     [Serializable]
     public sealed class ResortSlotData
     {
+        public int SchemaVersion;
         public int Slot;
         public string ResortName;
         public MountainProfile Mountain;
@@ -22,32 +25,111 @@ namespace AlpineResort.Game
         public int SeasonsCompleted;
         public int Day;
         public string SavedAt;
+        public string SimulationChecksum;
         public ResortSimState Simulation;
     }
 
     public static class SaveSlotStore
     {
         public const int SlotCount = 3;
+        public const int CurrentSchemaVersion = 2;
         private const string Prefix = "GlacierRidge.SaveSlot.";
+        public static string LastLoadError = "";
 
         public static ResortSlotData Load(int slot)
         {
+            LastLoadError = "";
             if (slot < 0 || slot >= SlotCount)
+            {
+                LastLoadError = "That save slot does not exist.";
                 return null;
+            }
             string json = PlayerPrefs.GetString(Prefix + slot, string.Empty);
             if (string.IsNullOrEmpty(json))
                 return null;
-            try { return JsonUtility.FromJson<ResortSlotData>(json); }
-            catch { return null; }
+            ResortSlotData data;
+            try { data = JsonUtility.FromJson<ResortSlotData>(json); }
+            catch
+            {
+                LastLoadError = "This resort save could not be read.";
+                return null;
+            }
+
+            if (data == null || data.Simulation == null)
+            {
+                LastLoadError = "This resort save is missing its simulation data.";
+                return null;
+            }
+            if (data.SchemaVersion > CurrentSchemaVersion)
+            {
+                LastLoadError = "This save was created by a newer version of Glacier Ridge.";
+                return null;
+            }
+            if (data.SchemaVersion == CurrentSchemaVersion
+                && !string.IsNullOrEmpty(data.SimulationChecksum)
+                && !string.Equals(data.SimulationChecksum, ComputeSimulationChecksum(data.Simulation), StringComparison.Ordinal))
+            {
+                LastLoadError = "This resort save failed its integrity check.";
+                return null;
+            }
+
+            if (!TryMigrate(data, slot))
+            {
+                LastLoadError = "This resort save version cannot be migrated.";
+                return null;
+            }
+            return data;
         }
 
         public static void Save(ResortSlotData data)
         {
             if (data == null || data.Slot < 0 || data.Slot >= SlotCount)
                 return;
+            data.SchemaVersion = CurrentSchemaVersion;
             data.SavedAt = DateTime.Now.ToString("MMM d, yyyy  h:mm tt");
+            data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
             PlayerPrefs.SetString(Prefix + data.Slot, JsonUtility.ToJson(data));
             PlayerPrefs.Save();
+        }
+
+        private static bool TryMigrate(ResortSlotData data, int requestedSlot)
+        {
+            // Version 0 is the existing unversioned PlayerPrefs format.
+            while (data.SchemaVersion < CurrentSchemaVersion)
+            {
+                if (data.SchemaVersion == 0)
+                {
+                    data.Slot = requestedSlot;
+                    if (string.IsNullOrEmpty(data.ResortName)) data.ResortName = "Glacier Ridge";
+                    if (data.Day <= 0) data.Day = Math.Max(1, data.Simulation.Day);
+                    if (data.SeasonsCompleted < 0) data.SeasonsCompleted = 0;
+                    if (data.HoursPlayed < 0.0) data.HoursPlayed = 0.0;
+                    if ((int)data.Mountain < 0 || (int)data.Mountain > (int)MountainProfile.DenverFrontRange)
+                        data.Mountain = MountainProfile.Stratton;
+                    data.SchemaVersion = 1;
+                    continue;
+                }
+
+                if (data.SchemaVersion == 1)
+                {
+                    // Version 2 adds an integrity checksum over the canonical sim state.
+                    data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
+                    data.SchemaVersion = 2;
+                    continue;
+                }
+                return false;
+            }
+
+            return data.SchemaVersion == CurrentSchemaVersion;
+        }
+
+        private static string ComputeSimulationChecksum(ResortSimState simulation)
+        {
+            if (simulation == null)
+                return string.Empty;
+            string json = JsonUtility.ToJson(simulation);
+            using (SHA256 sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(json))).Replace("-", "");
         }
 
         public static void Delete(int slot)
@@ -70,6 +152,10 @@ namespace AlpineResort.Game
     /// <summary>Owns the simulation, the world and the game loop.</summary>
     public sealed class ResortGame : MonoBehaviour
     {
+        // Daily simulation work is intentionally bounded so a slow render frame can
+        // catch up without triggering an unbounded burst of resort updates.
+        private const int MaxCatchUpDaysPerFrame = 2;
+
         public static ResortGame Instance;
 
         [System.NonSerialized] public ResortSim Sim;
@@ -206,8 +292,14 @@ namespace AlpineResort.Game
             if (!Paused && !Sim.Bankruptcy && !Sim.SeasonReviewPending)
             {
                 DayProgress += Time.unscaledDeltaTime * Speed / Mathf.Max(1f, DaySeconds);
-                if (DayProgress >= 1f)
-                    AdvanceDay();
+                int catchUpDays = 0;
+                while (DayProgress >= 1f && catchUpDays < MaxCatchUpDaysPerFrame
+                    && !Sim.Bankruptcy && !Sim.SeasonReviewPending)
+                {
+                    DayProgress -= 1f;
+                    AdvanceDay(resetDayProgress: false);
+                    catchUpDays++;
+                }
             }
 
             if (Visuals != null)
@@ -849,7 +941,7 @@ namespace AlpineResort.Game
         private void SeedStartingResort()
         {
             Vector3 summitSearch = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
-                ? new Vector3(-318f, 0f, -347f)
+                ? new Vector3(-332f, 0f, -575f)
                 : new Vector3(-270f, 0f, -520f);
             Vector3 summit = FindSummit(summitSearch, 95f);
             Vector3 basePoint = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
@@ -917,7 +1009,13 @@ namespace AlpineResort.Game
 
         public void AdvanceDay()
         {
-            DayProgress = 0f;
+            AdvanceDay(resetDayProgress: true);
+        }
+
+        private void AdvanceDay(bool resetDayProgress)
+        {
+            if (resetDayProgress)
+                DayProgress = 0f;
             bool wasSeasonClosed = Sim.SeasonComplete;
             Sim.Tick();
             Visuals.SyncResort(Sim, false);

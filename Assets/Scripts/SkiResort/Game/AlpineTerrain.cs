@@ -13,7 +13,8 @@ namespace AlpineResort.Game
     public sealed class AlpineTerrain : MonoBehaviour
     {
         public const float Size = 1400f;
-        // The DEM patch spans about 5.7 km across this 1,400-unit mesh.
+        // World X/Z are projected from the DEM in metres so its geographic latitude
+        // spacing does not squash the mountain north-to-south.
         public const float StrattonWorldToMeters = 4f;
         // Calibrated to approximately 2,000 ft from the base to the summit on the DEM.
         public const float StrattonVerticalScale = 0.27637f;
@@ -120,11 +121,14 @@ namespace AlpineResort.Game
                     _strattonDem[i] = (ushort)(bytes[i * 2] | (bytes[i * 2 + 1] << 8));
             }
 
-            // Place the real resort base near the existing lodge plaza and map north to +Z.
-            float centerLon = BaseLongitude - (10f / Size) * (DemEast - DemWest);
-            float centerLat = BaseLatitude - (180f / Size) * (DemNorth - DemSouth);
-            float longitude = centerLon + (x / Size) * (DemEast - DemWest);
-            float latitude = centerLat + (z / Size) * (DemNorth - DemSouth);
+            // Anchor the known Stratton base-lodge coordinate to the existing in-game
+            // plaza. Convert horizontal world metres to local east/north distances;
+            // mapping the full lat/lon rectangle to a square had compressed the
+            // summit-to-base north/south profile and made the mountain too steep.
+            const float MetersPerDegreeLatitude = 111132f;
+            float longitudeMetersPerDegree = 111320f * Mathf.Cos(BaseLatitude * Mathf.Deg2Rad);
+            float longitude = BaseLongitude + (x - 10f) * StrattonWorldToMeters / longitudeMetersPerDegree;
+            float latitude = BaseLatitude + (z - 180f) * StrattonWorldToMeters / MetersPerDegreeLatitude;
             float u = Mathf.Clamp01(Mathf.InverseLerp(DemWest, DemEast, longitude)) * (StrattonDemSide - 1);
             float v = (1f - Mathf.Clamp01(Mathf.InverseLerp(DemSouth, DemNorth, latitude))) * (StrattonDemSide - 1);
             int x0 = Mathf.FloorToInt(u);

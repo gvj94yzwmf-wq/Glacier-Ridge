@@ -43,14 +43,36 @@ namespace AlpineResort.Sim
 
     public sealed class LiftSpec
     {
-        public LiftKind Kind;
-        public string Name;
-        public double BuildBase;
-        public double BuildPerMeter;
-        public double RidersPerHour;
-        public double UpkeepBase;
-        public double UpkeepPerMeter;
-        public int StaffRequired;
+        public readonly LiftKind Kind;
+        public readonly string Name;
+        public readonly double BuildBase;
+        public readonly double BuildPerMeter;
+        public readonly double RidersPerHour;
+        public readonly double UpkeepBase;
+        public readonly double UpkeepPerMeter;
+        public readonly int StaffRequired;
+
+        private LiftSpec(LiftKind kind, string name, double buildBase, double buildPerMeter,
+            double ridersPerHour, double upkeepBase, double upkeepPerMeter, int staffRequired)
+        {
+            Kind = kind;
+            Name = name;
+            BuildBase = buildBase;
+            BuildPerMeter = buildPerMeter;
+            RidersPerHour = ridersPerHour;
+            UpkeepBase = upkeepBase;
+            UpkeepPerMeter = upkeepPerMeter;
+            StaffRequired = staffRequired;
+        }
+
+        private static readonly LiftSpec[] Specs =
+        {
+            new LiftSpec(LiftKind.Drag, "T-Bar", 42000, 125, 900, 360, 1.1, 2),
+            new LiftSpec(LiftKind.Chair2, "Double Chair", 96000, 245, 1250, 600, 1.6, 3),
+            new LiftSpec(LiftKind.Chair4, "Quad Chair", 205000, 430, 2100, 880, 2.2, 4),
+            new LiftSpec(LiftKind.HighSpeedQuad, "Express Quad", 520000, 920, 3600, 1850, 3.6, 6),
+            new LiftSpec(LiftKind.Gondola, "Gondola", 780000, 1320, 3000, 2400, 4.4, 8)
+        };
 
         public double BuildCost(double lengthM)
         {
@@ -64,19 +86,8 @@ namespace AlpineResort.Sim
 
         public static LiftSpec Get(LiftKind kind)
         {
-            switch (kind)
-            {
-                case LiftKind.Drag:
-                    return new LiftSpec { Kind = kind, Name = "T-Bar", BuildBase = 42000, BuildPerMeter = 125, RidersPerHour = 900, UpkeepBase = 360, UpkeepPerMeter = 1.1, StaffRequired = 2 };
-                case LiftKind.Chair2:
-                    return new LiftSpec { Kind = kind, Name = "Double Chair", BuildBase = 96000, BuildPerMeter = 245, RidersPerHour = 1250, UpkeepBase = 600, UpkeepPerMeter = 1.6, StaffRequired = 3 };
-                case LiftKind.Chair4:
-                    return new LiftSpec { Kind = kind, Name = "Quad Chair", BuildBase = 205000, BuildPerMeter = 430, RidersPerHour = 2100, UpkeepBase = 880, UpkeepPerMeter = 2.2, StaffRequired = 4 };
-                case LiftKind.HighSpeedQuad:
-                    return new LiftSpec { Kind = kind, Name = "Express Quad", BuildBase = 520000, BuildPerMeter = 920, RidersPerHour = 3600, UpkeepBase = 1850, UpkeepPerMeter = 3.6, StaffRequired = 6 };
-                default:
-                    return new LiftSpec { Kind = LiftKind.Gondola, Name = "Gondola", BuildBase = 780000, BuildPerMeter = 1320, RidersPerHour = 3000, UpkeepBase = 2400, UpkeepPerMeter = 4.4, StaffRequired = 8 };
-            }
+            int index = (int)kind;
+            return index >= 0 && index < Specs.Length ? Specs[index] : Specs[(int)LiftKind.Gondola];
         }
 
         public static readonly LiftKind[] All =
@@ -192,31 +203,39 @@ namespace AlpineResort.Sim
 
     public sealed class SnowGunSpec
     {
-        public SnowGunType Type;
-        public string Name;
-        public double BuildCost;
-        public double CoverageRangeM;
-        public double MaxSnowStockCm;
-        public double ProductionPerDayCm;
-        public double WaterPerSnowCm;
-        public double PowerCostPerSnowCm;
-        public double WindLimitKph;
+        public readonly SnowGunType Type;
+        public readonly string Name;
+        public readonly double BuildCost;
+        public readonly double CoverageRangeM;
+        public readonly double MaxSnowStockCm;
+        public readonly double ProductionPerDayCm;
+        public readonly double WaterPerSnowCm;
+        public readonly double PowerCostPerSnowCm;
+        public readonly double WindLimitKph;
+
+        private SnowGunSpec(SnowGunType type, string name, double buildCost, double coverageRangeM,
+            double maxSnowStockCm, double productionPerDayCm, double waterPerSnowCm,
+            double powerCostPerSnowCm, double windLimitKph)
+        {
+            Type = type;
+            Name = name;
+            BuildCost = buildCost;
+            CoverageRangeM = coverageRangeM;
+            MaxSnowStockCm = maxSnowStockCm;
+            ProductionPerDayCm = productionPerDayCm;
+            WaterPerSnowCm = waterPerSnowCm;
+            PowerCostPerSnowCm = powerCostPerSnowCm;
+            WindLimitKph = windLimitKph;
+        }
+
+        private static readonly SnowGunSpec Lance = new SnowGunSpec(SnowGunType.Lance,
+            "Air-water lance", SnowCannon.BuildCost, 48.0, 120.0, 28.0, 0.16, 22.0, 50.0);
+        private static readonly SnowGunSpec FanGun = new SnowGunSpec(SnowGunType.FanGun,
+            "Fan gun", 42000.0, 68.0, 180.0, 52.0, 0.27, 34.0, 42.0);
 
         public static SnowGunSpec Get(SnowGunType type)
         {
-            if (type == SnowGunType.FanGun)
-                return new SnowGunSpec
-                {
-                    Type = type, Name = "Fan gun", BuildCost = 42000.0, CoverageRangeM = 68.0,
-                    MaxSnowStockCm = 180.0, ProductionPerDayCm = 52.0, WaterPerSnowCm = 0.27,
-                    PowerCostPerSnowCm = 34.0, WindLimitKph = 42.0
-                };
-            return new SnowGunSpec
-            {
-                Type = SnowGunType.Lance, Name = "Air-water lance", BuildCost = SnowCannon.BuildCost,
-                CoverageRangeM = 48.0, MaxSnowStockCm = 120.0, ProductionPerDayCm = 28.0,
-                WaterPerSnowCm = 0.16, PowerCostPerSnowCm = 22.0, WindLimitKph = 50.0
-            };
+            return type == SnowGunType.FanGun ? FanGun : Lance;
         }
     }
 

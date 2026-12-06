@@ -354,14 +354,23 @@ namespace AlpineResort.UI
                 Rect card = new Rect(left + i * (cardWidth + gap), cardsY, cardWidth, cardHeight);
                 DrawRetroPanel(card, new Color(0.045f, 0.075f, 0.11f, 0.97f));
                 ResortSlotData data = SaveSlotStore.Load(i);
+                string slotLoadError = SaveSlotStore.LastLoadError;
                 GUI.Label(new Rect(card.x + 18f, card.y + 14f, card.width - 36f, 28f), "SAVE SLOT  0" + (i + 1), _h2);
                 GUI.color = new Color(0.95f, 0.62f, 0.22f);
                 GUI.DrawTexture(new Rect(card.x + 18f, card.y + 48f, card.width - 36f, 2f), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 if (data == null || data.Simulation == null)
                 {
-                    GUI.Label(new Rect(card.x + 18f, card.y + 66f, card.width - 36f, 26f), "EMPTY SLOT", _label);
-                    GUI.Label(new Rect(card.x + 18f, card.y + 96f, card.width - 36f, 44f), "Start a new resort here.", _wrap);
+                    if (string.IsNullOrEmpty(slotLoadError))
+                    {
+                        GUI.Label(new Rect(card.x + 18f, card.y + 66f, card.width - 36f, 26f), "EMPTY SLOT", _label);
+                        GUI.Label(new Rect(card.x + 18f, card.y + 96f, card.width - 36f, 44f), "Start a new resort here.", _wrap);
+                    }
+                    else
+                    {
+                        GUI.Label(new Rect(card.x + 18f, card.y + 66f, card.width - 36f, 24f), "SAVE NEEDS ATTENTION", _label);
+                        GUI.Label(new Rect(card.x + 18f, card.y + 94f, card.width - 36f, 58f), slotLoadError, _wrap);
+                    }
                 }
                 else
                 {

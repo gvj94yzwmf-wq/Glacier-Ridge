@@ -1125,7 +1125,11 @@ namespace AlpineResort.Sim
             };
             BuildDailyFeedback(report, satisfaction, demand / Math.Max(0.001, eventDemandFactor),
                 capacity / Math.Max(0.001, eventCapacityFactor));
-            report.VisitorMix = "Beginners " + report.BeginnerGuests.ToString("N0") + " · Families " + report.FamilyGuests.ToString("N0") + " · Experts " + report.ExpertGuests.ToString("N0");
+            double casualCruisers = guests * (0.22 * (0.55 + 0.7 * familyService + 0.35 * expertService)) / Math.Max(0.001, visitorAppeal);
+            double powderHounds = guests * (0.12 * (0.45 + 0.9 * (FreshSnowCm > 8.0 ? 1.0 : 0.25) + 0.35 * expertService)) / Math.Max(0.001, visitorAppeal);
+            report.VisitorMix = "First-timers " + report.BeginnerGuests.ToString("N0") + " · Families " + report.FamilyGuests.ToString("N0") +
+                " · Cruisers " + casualCruisers.ToString("N0") + " · Experts " + report.ExpertGuests.ToString("N0") +
+                " · Powder hounds " + powderHounds.ToString("N0");
             report.Headline = BuildHeadline(report);
             if (!string.IsNullOrEmpty(eventName))
                 report.Headline = eventName + " · " + report.Headline;

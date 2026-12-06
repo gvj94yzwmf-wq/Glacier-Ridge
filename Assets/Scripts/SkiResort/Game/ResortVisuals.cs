@@ -50,6 +50,7 @@ namespace AlpineResort.Game
         public float Speed;
         public float Lane;
         public float WalkProgress;
+        public int Style;
     }
 
     /// <summary>Creates every visible object for the resort and animates the guest traffic.</summary>
@@ -1155,7 +1156,8 @@ namespace AlpineResort.Game
                 return false;
 
             RunVisual chosen = _usableRunScratch[_random.Next(_usableRunScratch.Count)];
-            GameObject agentObject = AcquireSkierObject();
+            int style = _random.Next(6);
+            GameObject agentObject = AcquireSkierObject(style);
             SkierAgent agent = new SkierAgent
             {
                 Transform = agentObject.transform,
@@ -1163,15 +1165,18 @@ namespace AlpineResort.Game
                 State = 0,
                 Progress = (float)_random.NextDouble() * 0.8f,
                 Speed = Mathf.Lerp(24f, 38f, (float)chosen.Run.Difficulty) * (0.85f + (float)_random.NextDouble() * 0.3f),
-                Lane = (float)(_random.NextDouble() - 0.5) * chosen.Width * 0.55f
+                Lane = (float)(_random.NextDouble() - 0.5) * chosen.Width * 0.55f,
+                Style = style
             };
+            agent.Transform.localScale = style == 1 ? new Vector3(0.82f, 0.82f, 0.82f)
+                : style == 4 ? new Vector3(1.12f, 1.08f, 1.12f) : Vector3.one;
             agent.Transform.position = SampleRun(chosen, agent.Progress, agent.Lane);
             agent.Transform.rotation = Quaternion.Euler(0f, _random.Next(360), 0f);
             _agents.Add(agent);
             return true;
         }
 
-        private GameObject AcquireSkierObject()
+        private GameObject AcquireSkierObject(int style)
         {
             while (_skierPool.Count > 0)
             {
@@ -1179,10 +1184,11 @@ namespace AlpineResort.Game
                 if (pooled == null)
                     continue;
                 pooled.SetActive(true);
+                pooled.GetComponent<MeshRenderer>().sharedMaterial = _jackets[style % _jackets.Length];
                 return pooled;
             }
 
-            GameObject created = MeshKit.Create("Skier", _skierMesh, _jackets[_random.Next(_jackets.Length)], _crowdRoot);
+            GameObject created = MeshKit.Create("Skier", _skierMesh, _jackets[style % _jackets.Length], _crowdRoot);
             created.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return created;
         }

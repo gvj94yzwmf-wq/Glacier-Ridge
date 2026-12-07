@@ -69,7 +69,7 @@ namespace AlpineResort.Game
             builder.AddBox(new Vector3(0f, 1.5f, -0.24f), new Vector3(0.38f, 0.12f, 0.035f));
             builder.AddBox(new Vector3(0f, 0.95f, 0.36f), new Vector3(0.36f, 0.46f, 0.16f));
             // Bright jacket so you can find yourself.
-            GameObject body = MeshKit.Create("Player skier", builder.ToMesh("Player skier", 100000),
+            GameObject body = MeshKit.Create("Player skier", builder.ToMesh("Player skier", 30000),
                 MeshKit.Lit(new Color(0.98f, 0.75f, 0.1f), 0.3f), null);
             body.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return body;

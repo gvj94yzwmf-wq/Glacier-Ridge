@@ -17,6 +17,7 @@ namespace AlpineResort.UI
         private RectTransform _helpPanel;
         private RectTransform _settingsPanel;
         private RectTransform _summaryPanel;
+        private RectTransform _boardPanel;
         private RectTransform _skiPanel;
 
         /// <summary>The one-time "set up your HUD" card shown on a first visit.</summary>
@@ -48,6 +49,8 @@ namespace AlpineResort.UI
         private Text _summaryNumbers;
         private Text _summaryGoalsCount;
         private Text _summaryAchievementsCount;
+        private Text _boardParticipation;
+        private readonly Text[] _boardProposalLabels = new Text[4];
         private readonly List<Text> _summaryAchievementLabels = new List<Text>();
         private Text _skiStatus;
         private Text _skiInfo;
@@ -67,6 +70,7 @@ namespace AlpineResort.UI
             BuildHelpPanel();
             BuildSettingsPanel();
             BuildSummaryPanel();
+            BuildBoardPanel();
             BuildStylePrompt();
 
             _dim.gameObject.SetActive(false);
@@ -74,6 +78,7 @@ namespace AlpineResort.UI
             _helpPanel.gameObject.SetActive(false);
             _settingsPanel.gameObject.SetActive(false);
             _summaryPanel.gameObject.SetActive(false);
+            _boardPanel.gameObject.SetActive(false);
             _stylePanel.gameObject.SetActive(false);
         }
 
@@ -536,6 +541,38 @@ namespace AlpineResort.UI
 
         // ---- Season summary -------------------------------------------------
 
+        private void BuildBoardPanel()
+        {
+            _boardPanel = CenteredPanel("Board room", 620f, 620f, 18);
+            PanelHeader(_boardPanel, "MONTHLY BOARD ROOM", null);
+            _boardParticipation = UGuiKit.Wrapped(_boardPanel,
+                "", 10, HudPalette.Dim, 34f);
+
+            ScrollRect boardScroll = UGuiKit.Scroller(_boardPanel, out RectTransform boardContent);
+            HardFlexible(boardScroll, 1f);
+
+            BuildBoardProposal(boardContent, 0, "new_lift", "NEW CHAIRLIFT",
+                "C-class lift staff propose a new served lift line.", "Build a Chair 4 with 980 m length and 152 m vertical rise.");
+            BuildBoardProposal(boardContent, 1, "new_run", "NEW PISTE",
+                "C-class grooming staff propose a new marked ski run.", "Cut a 980 m piste with groomed snow and lift access.");
+            BuildBoardProposal(boardContent, 2, "snow_cannons", "SNOWMAKING EXPANSION",
+                "C-class snowmaking staff propose additional coverage.", "Install a new fan gun or snow lance at the resort.");
+            BuildBoardProposal(boardContent, 3, "facility", "NEW GUEST FACILITY",
+                "C-class operations staff propose a new resort building.", "Build a rental shop, or a restaurant if rental is already open.");
+        }
+
+        private void BuildBoardProposal(Transform parent, int index, string upgradeId, string title, string speaker, string effect)
+        {
+            UGuiKit.Card(parent, title, out RectTransform body, 92f);
+            UGuiKit.Wrapped(body, speaker, 9, HudPalette.Dim, 28f);
+            _boardProposalLabels[index] = UGuiKit.Wrapped(body, effect, 10, HudPalette.Text, 34f);
+            UGuiKit.Button(body, "APPROVE THIS UPGRADE", () =>
+            {
+                if (Game.Sim.AcceptBoardUpgrade(upgradeId))
+                    ApplyMode();
+            }, true, 11);
+        }
+
         private void BuildSummaryPanel()
         {
             _summaryPanel = CenteredPanel("Summary", 620f, 680f, 18);
@@ -656,6 +693,16 @@ namespace AlpineResort.UI
             ResortSim sim = Game.Sim;
 
             RefreshStylePrompt();
+
+            if (sim.BoardMeetingPending)
+            {
+                _boardParticipation.text = sim.Staff + " C-class staff members are participating in the " +
+                    MathUtil.MonthName(sim.BoardMeetingMonth) + " board room meeting. Choose one upgrade only.";
+                _boardProposalLabels[0].text = "Adds a real Chair 4 lift line and its visible towers and carriers.";
+                _boardProposalLabels[1].text = "Adds a real marked and groomable 980 m piste.";
+                _boardProposalLabels[2].text = "Adds one visible snowmaking machine with on-mountain coverage.";
+                _boardProposalLabels[3].text = "Adds a real rental shop or restaurant to the resort and daily operations.";
+            }
 
             if (_pauseMenu && _pauseSubtitle != null)
             {

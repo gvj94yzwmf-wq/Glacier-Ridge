@@ -25,6 +25,18 @@ namespace AlpineResort.Game
         // 254 cells keeps the collider below Unity's 16-bit mesh index limit.
         private const int ColliderCells = 254;
         public static MountainProfile ActiveProfile = MountainProfile.Stratton;
+        private static int _forestCandidates = 24000;
+        private static int _visualCells = 212;
+
+        public static void SetDetailLevel(int graphicsPreset)
+        {
+            _forestCandidates = graphicsPreset <= 0 ? 6000
+                : graphicsPreset == 1 ? 12000
+                : 18000;
+            _visualCells = graphicsPreset <= 0 ? 96
+                : graphicsPreset == 1 ? 128
+                : 160;
+        }
 
         private Mesh _mesh;
         private Mesh _collisionMesh;
@@ -262,11 +274,11 @@ namespace AlpineResort.Game
 
         private void BuildMesh()
         {
-            int side = Cells + 1;
+            int side = _visualCells + 1;
             Vector3[] vertices = new Vector3[side * side];
             Vector2[] uvs = new Vector2[side * side];
             float half = Size * 0.5f;
-            float step = Size / Cells;
+            float step = Size / _visualCells;
 
             for (int z = 0; z < side; z++)
             {
@@ -280,10 +292,10 @@ namespace AlpineResort.Game
                 }
             }
 
-            List<int> snowTriangles = new List<int>(Cells * Cells * 6);
-            for (int z = 0; z < Cells; z++)
+            List<int> snowTriangles = new List<int>(_visualCells * _visualCells * 6);
+            for (int z = 0; z < _visualCells; z++)
             {
-                for (int x = 0; x < Cells; x++)
+                for (int x = 0; x < _visualCells; x++)
                 {
                     int i0 = z * side + x;
                     int i1 = i0 + 1;
@@ -482,7 +494,9 @@ namespace AlpineResort.Game
 
         private static Texture2D CreateSnowAlbedoTexture()
         {
-            const int size = 1024;
+            int preset = PlayerPrefs.GetInt("GlacierRidge.GraphicsPreset", 1);
+            const int fullSize = 1024;
+            int size = preset <= 0 ? 512 : preset == 1 ? 768 : fullSize;
             Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true);
             texture.name = "Layered wind-packed alpine snow";
             texture.wrapMode = TextureWrapMode.Repeat;
@@ -604,7 +618,7 @@ namespace AlpineResort.Game
                 System.Random random = new System.Random(4711);
                 // The original scatter left large empty gaps when viewed from the base lodge.
                 // More deterministic candidates make the forest read as a continuous alpine belt.
-                for (int i = 0; i < 24000; i++)
+                for (int i = 0; i < _forestCandidates; i++)
                 {
                     float x = (float)(random.NextDouble() * Size - Size * 0.5f);
                     float z = (float)(random.NextDouble() * Size - Size * 0.5f);

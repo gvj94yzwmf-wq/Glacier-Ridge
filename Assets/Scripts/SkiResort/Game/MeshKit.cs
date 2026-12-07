@@ -132,7 +132,9 @@ namespace AlpineResort.Game
 
         public Mesh ToMesh(string name, int minimumTriangleCount)
         {
-            EnsureMinimumTriangleCount(minimumTriangleCount);
+            int detailLimit = MeshKit.DetailTriangleLimit;
+            if (detailLimit > 0)
+                EnsureMinimumTriangleCount(Mathf.Min(minimumTriangleCount, detailLimit));
             return ToMesh(name);
         }
 
@@ -141,13 +143,18 @@ namespace AlpineResort.Game
             if (minimumTriangleCount <= 0)
                 return;
 
+            var oldTriangles = new List<int>(Triangles.Count);
+            var midpointCache = new Dictionary<long, int>(Triangles.Count);
+            var denseTriangles = new List<int>(Triangles.Count * 4);
+            bool hasColors = Colors.Count == Vertices.Count;
+
             while (Triangles.Count / 3 < minimumTriangleCount)
             {
                 int oldTriangleCount = Triangles.Count;
-                var oldTriangles = new List<int>(Triangles);
-                var midpointCache = new Dictionary<long, int>();
-                var denseTriangles = new List<int>(oldTriangleCount * 4);
-                bool hasColors = Colors.Count == Vertices.Count;
+                oldTriangles.Clear();
+                oldTriangles.AddRange(Triangles);
+                denseTriangles.Clear();
+                denseTriangles.Capacity = oldTriangleCount * 4;
 
                 for (int i = 0; i < oldTriangleCount; i += 3)
                 {
@@ -206,6 +213,19 @@ namespace AlpineResort.Game
     public static class MeshKit
     {
         private static readonly Dictionary<string, Material> MaterialCache = new Dictionary<string, Material>();
+        private static int _detailTriangleLimit;
+
+        public static int DetailTriangleLimit
+        {
+            get { return _detailTriangleLimit; }
+        }
+
+        public static void SetDetailLevel(int graphicsPreset)
+        {
+            _detailTriangleLimit = graphicsPreset <= 0 ? 18000
+                : graphicsPreset == 1 ? 36000
+                : 54000;
+        }
 
         public static Shader LitShader
         {

@@ -21,6 +21,7 @@ namespace AlpineResort.UI
         private GUIStyle _stage;
         private GUIStyle _percent;
         private GUIStyle _tip;
+        private GUIStyle _warning;
         private bool _stylesReady;
         private Texture2D _ridge;
 
@@ -70,6 +71,8 @@ namespace AlpineResort.UI
             _percent.normal.textColor = new Color(0.95f, 0.97f, 1f);
             _tip = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = true };
             _tip.normal.textColor = new Color(0.6f, 0.68f, 0.78f);
+            _warning = new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, wordWrap = true };
+            _warning.normal.textColor = new Color(1f, 0.72f, 0.28f);
             _stylesReady = true;
         }
 
@@ -126,6 +129,14 @@ namespace AlpineResort.UI
 
             int tipIndex = Mathf.FloorToInt((Time.unscaledTime - _shownAt) / 3.2f) % Tips.Length;
             GUI.Label(new Rect(margin, height - 64f, Mathf.Min(720f, width - margin * 2f), 44f), Tips[Mathf.Abs(tipIndex)], _tip);
+
+            if (_game != null && _game.GraphicsPreset > 0)
+            {
+                string[] presetNames = { "Performance", "High", "Ultra" };
+                int preset = Mathf.Clamp(_game.GraphicsPreset, 0, presetNames.Length - 1);
+                string warning = presetNames[preset] + " DETAIL WARNING: Higher definitions may cause lag, stutter or high RAM use. Press F3 or use Settings to reduce graphics.";
+                GUI.Label(new Rect(margin, height - 112f, Mathf.Min(760f, width - margin * 2f), 38f), warning, _warning);
+            }
             GUI.color = Color.white;
         }
 

@@ -603,9 +603,11 @@ namespace AlpineResort.Game
 
         private void ConfigurePresentationQuality()
         {
+            MeshKit.SetDetailLevel(GraphicsPreset);
+            AlpineTerrain.SetDetailLevel(GraphicsPreset);
             float shadowDistance = GraphicsPreset == 0 ? 720f : GraphicsPreset == 1 ? 1120f : 1500f;
-            int shadowMapSize = GraphicsPreset == 0 ? 1024 : GraphicsPreset == 1 ? 2048 : 4096;
-            int cascades = GraphicsPreset == 0 ? 2 : 4;
+            int shadowMapSize = GraphicsPreset == 0 ? 1024 : 2048;
+            int cascades = GraphicsPreset == 0 ? 1 : 2;
             int antiAliasing = GraphicsPreset == 0 ? 2 : 4;
             QualitySettings.shadowDistance = shadowDistance;
             QualitySettings.shadowResolution = GraphicsPreset == 0 ? UnityEngine.ShadowResolution.Medium : GraphicsPreset == 1 ? UnityEngine.ShadowResolution.High : UnityEngine.ShadowResolution.VeryHigh;
@@ -622,16 +624,20 @@ namespace AlpineResort.Game
             pipeline.shadowCascadeCount = cascades;
             pipeline.mainLightShadowmapResolution = shadowMapSize;
             pipeline.msaaSampleCount = antiAliasing;
-            pipeline.supportsCameraDepthTexture = true;
-            pipeline.supportsCameraOpaqueTexture = true;
+            pipeline.supportsCameraDepthTexture = GraphicsPreset == 2;
+            pipeline.supportsCameraOpaqueTexture = false;
 
             UniversalAdditionalCameraData cameraData = GameCamera.GetUniversalAdditionalCameraData();
             cameraData.renderPostProcessing = true;
-            cameraData.requiresDepthTexture = true;
+            cameraData.requiresDepthTexture = GraphicsPreset == 2;
             cameraData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
             cameraData.antialiasingQuality = AntialiasingQuality.High;
             QualitySettings.lodBias = GraphicsPreset == 0 ? 1f : GraphicsPreset == 1 ? 1.35f : 1.8f;
-            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            QualitySettings.anisotropicFiltering = GraphicsPreset == 0
+                ? AnisotropicFiltering.Disable
+                : GraphicsPreset == 1
+                    ? AnisotropicFiltering.Enable
+                    : AnisotropicFiltering.ForceEnable;
         }
 
         public void SetGraphicsPreset(int preset)
@@ -764,7 +770,7 @@ namespace AlpineResort.Game
             main.startSizeY = new ParticleSystem.MinMaxCurve(72f, 138f);
             main.startSizeZ = 1f;
             main.startColor = Color.white;
-            main.maxParticles = 72;
+            main.maxParticles = GraphicsPreset == 0 ? 24 : GraphicsPreset == 1 ? 48 : 72;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.gravityModifier = 0f;
 
@@ -884,7 +890,7 @@ namespace AlpineResort.Game
             main.startLifetime = 9f;
             main.startSpeed = 3.2f;
             main.startSize = new ParticleSystem.MinMaxCurve(0.5f, 1.1f);
-            main.maxParticles = 4000;
+            main.maxParticles = GraphicsPreset == 0 ? 900 : GraphicsPreset == 1 ? 1800 : 2600;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.gravityModifier = 0.06f;
 

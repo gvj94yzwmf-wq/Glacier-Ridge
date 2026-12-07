@@ -412,11 +412,11 @@ namespace AlpineResort.Game
 
         private void BuildMesh()
         {
-            int side = Cells + 1;
+            int side = _visualCells + 1;
             Vector3[] vertices = new Vector3[side * side];
             Vector2[] uvs = new Vector2[side * side];
             float half = Size * 0.5f;
-            float step = Size / Cells;
+            float step = Size / _visualCells;
 
             for (int z = 0; z < side; z++)
             {
@@ -432,10 +432,10 @@ namespace AlpineResort.Game
                 }
             }
 
-            List<int> snowTriangles = new List<int>(Cells * Cells * 6);
-            for (int z = 0; z < Cells; z++)
+            List<int> snowTriangles = new List<int>(_visualCells * _visualCells * 6);
+            for (int z = 0; z < _visualCells; z++)
             {
-                for (int x = 0; x < Cells; x++)
+                for (int x = 0; x < _visualCells; x++)
                 {
                     int i0 = z * side + x;
                     int i1 = i0 + 1;
@@ -735,7 +735,9 @@ namespace AlpineResort.Game
 
         private static Texture2D CreateSnowAlbedoTexture()
         {
-            const int size = 1024;
+            int preset = PlayerPrefs.GetInt("GlacierRidge.GraphicsPreset", 1);
+            const int fullSize = 1024;
+            int size = preset <= 0 ? 512 : preset == 1 ? 768 : fullSize;
             Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true);
             texture.name = "Layered wind-packed alpine snow";
             texture.wrapMode = TextureWrapMode.Repeat;

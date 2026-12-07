@@ -1,0 +1,6 @@
+﻿<Solution>
+  <Project Path="Assembly-CSharp.csproj" />
+  <Project Path="SkiResort.Tests.csproj" />
+  <Project Path="SkiResort.Sim.csproj" />
+  <Project Path="Assembly-CSharp-Editor.csproj" />
+</Solution>

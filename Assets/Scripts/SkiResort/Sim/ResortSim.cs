@@ -161,6 +161,8 @@ namespace AlpineResort.Sim
             for (int i = 0; i < Runs.Count; i++)
                 if (Runs[i].SnowDepthCm <= 0.0) Runs[i].SnowDepthCm = 85.0;
             Lifts.Clear(); if (state.Lifts != null) Lifts.AddRange(state.Lifts);
+            for (int i = 0; i < Lifts.Count; i++)
+                LiftEngineering.Migrate(Lifts[i]);
             RestoreOperationalStates(_preCloseLiftStates, state.PreCloseLiftIds, state.PreCloseLiftOpen);
             RestoreOperationalStates(_preCloseRunStates, state.PreCloseRunIds, state.PreCloseRunOpen);
             SnowCannons.Clear(); if (state.SnowCannons != null) SnowCannons.AddRange(state.SnowCannons);
@@ -247,6 +249,11 @@ namespace AlpineResort.Sim
         public double Temperature
         {
             get { return Weather.Temperature; }
+        }
+
+        public double FreshSnowCm
+        {
+            get { return Weather.FreshSnowCm; }
         }
 
         public int Month
@@ -549,12 +556,15 @@ namespace AlpineResort.Sim
                 LengthM = lengthM,
                 VerticalM = verticalM
             };
+            LiftEngineering.Initialize(lift, Day);
             Lifts.Add(lift);
             if (!free) SeasonLiftsBuilt++;
             if (!free) SeasonInvestment += cost;
-            double addedDailyCapacity = lift.RidersPerHour * 7.0 * 0.62 * StaffingRatio;
-            Message = "Built " + lift.Name + " for " + LoanBook.FormatMoney(cost) +
-                ". Adds about " + Math.Round(addedDailyCapacity).ToString("N0") + " daily lift seats; upkeep " + LoanBook.FormatMoney(lift.DailyUpkeep) + "/day.";
+            double addedDailyCapacity = LiftEngineering.ProjectedDailySeats(kind, StaffingRatio, Tech.LiftThroughputBonus, OperatingHours);
+            Message = "Built " + lift.Name + " for " + LoanBook.FormatMoney(cost) + " · " + lift.TowerCount + " towers · " +
+                lift.CarriersOnLine + " carriers · " + lift.RideTimeMinutes.ToString("0.0") + " min ride" +
+                ". Adds about " + Math.Round(addedDailyCapacity).ToString("N0") + " daily lift seats; upkeep " +
+                LoanBook.FormatMoney(lift.DailyUpkeep) + "/day plus power.";
             return true;
         }
 
@@ -643,11 +653,6 @@ namespace AlpineResort.Sim
             {
                 if (Lifts[i].Id != liftId)
                     continue;
-                if (!Lifts[i].IsOpen)
-                {
-                    error = "Close the lift before scrapping it.";
-                    return false;
-                }
                 Cash += Lifts[i].ScrapValue;
                 Message = "Scrapped " + Lifts[i].Name + " for " + LoanBook.FormatMoney(Lifts[i].ScrapValue) + ".";
                 Lifts.RemoveAt(i);
@@ -681,20 +686,22 @@ namespace AlpineResort.Sim
                 Lift lift = Lifts[i];
                 if (lift.Id != liftId)
                     continue;
-                double cost = lift.RepairCost;
-                if (cost < 1.0)
+                double cost = LiftEngineering.OverhaulCost(lift);
+                if (lift.MechanicalCondition > 0.985 && !lift.ServiceDue)
                 {
                     error = "That lift is in good shape.";
                     return false;
                 }
                 if (Cash < cost)
                 {
-                    error = "Repairs cost " + LoanBook.FormatMoney(cost) + ".";
+                    error = "A full overhaul costs " + LoanBook.FormatMoney(cost) + ".";
                     return false;
                 }
                 Cash -= cost;
-                lift.Condition = 1.0;
-                Message = "Serviced " + lift.Name + " for " + LoanBook.FormatMoney(cost) + ".";
+                SeasonInvestment += cost;
+                LiftEngineering.Overhaul(lift, Day, "Serviced all assemblies for " + LoanBook.FormatMoney(cost) + ".");
+                Message = "Overhauled " + lift.Name + " for " + LoanBook.FormatMoney(cost) +
+                    ". Every assembly reset; next service in " + lift.ServiceIntervalDays + " days.";
                 return true;
             }
             error = "Lift not found.";
@@ -899,10 +906,18 @@ namespace AlpineResort.Sim
             ApplyNaturalSnowfallAndMelt();
             PeakSnowpackThisSeason = Math.Max(PeakSnowpackThisSeason, SnowpackCm);
 
+            // Overnight pass first: wind holds, breakdowns, component wear, energy and the
+            // service clock. The resulting hourly capacities drive today's guest ceiling.
+            double hours = OperatingHours;
+            double liftEmergencyCost = 0.0;
+            LiftOperationsResult[] liftOps = new LiftOperationsResult[Lifts.Count];
+            double[] liftHourlyCapacity = new double[Lifts.Count];
             for (int i = 0; i < Lifts.Count; i++)
             {
-                Lift lift = Lifts[i];
-                lift.Condition = MathUtil.Clamp(lift.Condition - 0.0035, 0.05, 1.0);
+                liftOps[i] = LiftEngineering.PrepareDay(Lifts[i], Day, Weather.WindSpeedKph, StaffingRatio,
+                    Tech.LiftThroughputBonus, hours, !offSeasonDay, Rng);
+                liftHourlyCapacity[i] = liftOps[i].HourlyCapacity;
+                liftEmergencyCost += liftOps[i].EmergencyCost;
             }
 
             UpdateServedRuns();
@@ -974,22 +989,39 @@ namespace AlpineResort.Sim
             double demand = SeasonComplete ? 0.0
                 : 0.215 * appeal * priceFactor * reputationFactor * weatherFactor * marketingFactor * eventDemandFactor * visitorAppeal;
 
-            double hours = Tech.NightSkiing ? 9.0 : 7.0;
             double capacity = 0.0;
-            double staffing = StaffingRatio;
             for (int i = 0; i < Lifts.Count; i++)
-            {
-                Lift lift = Lifts[i];
-                if (!lift.IsOpen)
-                    continue;
-                capacity += lift.RidersPerHour * hours * 0.62 * (1.0 + Tech.LiftThroughputBonus) * StaffingRatio;
-            }
+                capacity += liftHourlyCapacity[i] * hours;
 
             capacity *= eventCapacityFactor;
             double guests = Math.Min(demand, capacity);
             LastDemand = demand;
             LastCapacity = capacity;
             double queueRatio = capacity > 1.0 ? demand / capacity : 0.0;
+
+            // Split the day's skiers across the lifts that made the seats available, then
+            // record each lift's queue, wait, ridership and trips for the inspector.
+            double liftRiders = 0.0, liftQueuePeak = 0.0, liftWaitWeighted = 0.0, liftDowntime = 0.0, liftTrips = 0.0;
+            int liftBreakdowns = 0, liftsWindHeld = 0;
+            for (int i = 0; i < Lifts.Count; i++)
+            {
+                Lift lift = Lifts[i];
+                double share = capacity > 0.001 ? liftHourlyCapacity[i] * hours * eventCapacityFactor / capacity : 0.0;
+                double assignedDemand = demand * share;
+                double assignedRiders = guests * share;
+                LiftEngineering.RecordTraffic(lift, assignedRiders, assignedDemand,
+                    liftHourlyCapacity[i] * eventCapacityFactor, hours);
+                liftRiders += assignedRiders;
+                liftQueuePeak += lift.PeakQueue;
+                liftWaitWeighted += lift.WaitMinutes * Math.Max(1.0, assignedRiders);
+                liftDowntime += lift.DowntimeMinutes;
+                liftTrips += assignedRiders / Math.Max(1, lift.Spec.SeatsPerCarrier);
+                if (liftOps[i] != null && liftOps[i].Breakdown)
+                    liftBreakdowns++;
+                if (lift.WindHold)
+                    liftsWindHeld++;
+            }
+            double liftWaitAverage = liftRiders > 0.01 ? liftWaitWeighted / liftRiders : 0.0;
 
             double ticketRevenue = guests * TicketPrice;
             double ancillaryPerGuest = Tech.AncillaryPerGuest * (0.72 + 0.0055 * averageQuality) * weatherFactor;
@@ -1000,9 +1032,16 @@ namespace AlpineResort.Sim
 
             double staffCost = offSeasonDay ? 0.0 : Staff * StaffDailyWage;
             double liftCost = 0.0;
+            double sumLiftEnergyCost = 0.0;
             if (!offSeasonDay)
+            {
                 for (int i = 0; i < Lifts.Count; i++)
-                    liftCost += Lifts[i].DailyUpkeep;
+                {
+                    liftCost += Lifts[i].DailyUpkeep + Lifts[i].EnergyCostYesterday;
+                    sumLiftEnergyCost += Lifts[i].EnergyCostYesterday;
+                }
+                liftCost += liftEmergencyCost;
+            }
             double marketingCost = offSeasonDay ? 0.0 : MarketingSpend;
 
             double interest = offSeasonDay ? 0.0 : Loans.AccrueInterest();
@@ -1057,7 +1096,9 @@ namespace AlpineResort.Sim
                 + Math.Min(10.0, SkiableRuns * 2.5)
                 + (visitorService - 0.55) * 13.0
                 - (StaffingRatio < 0.85 ? 8.0 : 0.0)
-                - (AverageLiftCondition < 0.55 ? 7.0 : 0.0);
+                - (AverageLiftCondition < 0.55 ? 7.0 : 0.0)
+                - Math.Min(6.0, Math.Max(0.0, liftWaitAverage - 12.0) * 0.22)
+                - Math.Min(5.0, liftDowntime / 60.0 * 0.8);
             double satisfaction = SeasonComplete ? Reputation : MathUtil.Clamp(satisfactionTarget, 0.0, 100.0);
             double repBlend = 0.12 * Tech.ReputationGainMultiplier;
             Reputation = MathUtil.Clamp(Reputation + (satisfaction - Reputation) * repBlend, 5.0, 99.0);
@@ -1119,6 +1160,15 @@ namespace AlpineResort.Sim
                 AverageQuality = averageQuality,
                 RunsServed = servedCount,
                 RunsGroomed = groomedCount,
+                LiftRiders = liftRiders,
+                LiftQueuePeak = liftQueuePeak,
+                LiftWaitMinutes = liftWaitAverage,
+                LiftEnergyCost = sumLiftEnergyCost,
+                LiftEmergencyCost = liftEmergencyCost,
+                LiftDowntimeMinutes = liftDowntime,
+                LiftBreakdowns = liftBreakdowns,
+                LiftsWindHeld = liftsWindHeld,
+                LiftTrips = (int)Math.Round(liftTrips),
                 SnowmakingWaterUsedM3 = SnowmakingWaterUsedTodayM3,
                 SnowmakingProducedCm = SnowmakingProducedTodayCm,
                 SnowmakingMachinesOperating = SnowmakingMachinesOperatingToday
@@ -1273,6 +1323,12 @@ namespace AlpineResort.Sim
 
             report.OperationsChange = "Snowpack " + (report.SnowpackChange >= 0 ? "+" : "") + report.SnowpackChange.ToString("0.0") +
                 " cm · " + report.RunsGroomed + " runs groomed · " + LoanBook.FormatMoney(report.Net) + " net.";
+            if (report.LiftsWindHeld > 0)
+                report.OperationsChange += " " + report.LiftsWindHeld + " lift(s) on wind hold.";
+            else if (report.LiftBreakdowns > 0)
+                report.OperationsChange += " " + report.LiftBreakdowns + " unscheduled lift repair(s) today.";
+            else if (report.LiftDowntimeMinutes > 5.0)
+                report.OperationsChange += " Lift downtime " + Math.Round(report.LiftDowntimeMinutes) + " min.";
             if (baselineDemand > 0.0 && baselineCapacity > 0.0 && report.QueueRatio > 1.0)
                 report.OperationsChange += " Demand outpaced seats by " + (baselineDemand - baselineCapacity).ToString("N0") + " before today's event adjustment.";
         }
@@ -1768,7 +1824,7 @@ namespace AlpineResort.Sim
                 double staff = Staff * StaffDailyWage;
                 double lifts = 0.0;
                 for (int i = 0; i < Lifts.Count; i++)
-                    lifts += Lifts[i].DailyUpkeep;
+                    lifts += Lifts[i].DailyUpkeep + Lifts[i].EnergyCostPerDay;
                 double interest = 0.0;
                 for (int i = 0; i < Loans.Loans.Count; i++)
                     interest += Loans.Loans[i].DailyInterest;
@@ -1787,6 +1843,64 @@ namespace AlpineResort.Sim
                 if (Runs[i].Id == id)
                     return Runs[i];
             return null;
+        }
+
+        /// <summary>Open hours used for capacity, seats and lift economics.</summary>
+        public double OperatingHours
+        {
+            get { return Tech.NightSkiing ? 9.0 : 7.0; }
+        }
+
+        public LiftInspectionReport InspectLift(int liftId)
+        {
+            Lift lift = FindLift(liftId);
+            if (lift == null)
+                return new LiftInspectionReport { Headline = "No lift selected", Status = "Choose a lift from the fleet list." };
+            return LiftEngineering.Inspect(lift, Runs, StaffingRatio, Tech.LiftThroughputBonus,
+                OperatingHours, Weather.WindSpeedKph);
+        }
+
+        public LiftFleetReport LiftFleetOverview
+        {
+            get
+            {
+                return LiftEngineering.BuildFleetReport(Lifts, StaffingRatio, Tech.LiftThroughputBonus,
+                    OperatingHours, Weather.WindSpeedKph);
+            }
+        }
+
+        /// <summary>Replaces one worn assembly without paying for a full overhaul.</summary>
+        public bool TryReplaceLiftComponent(int liftId, LiftComponent component, out string error)
+        {
+            error = null;
+            Lift lift = FindLift(liftId);
+            if (lift == null)
+            {
+                error = "Lift not found.";
+                return false;
+            }
+            double condition = LiftEngineering.GetComponentCondition(lift, component);
+            if (condition > 0.97)
+            {
+                error = LiftEngineering.ComponentName(component) + " is already in good shape.";
+                return false;
+            }
+            double cost = LiftEngineering.ComponentReplacementCost(lift, component);
+            if (Cash < cost)
+            {
+                error = "A new " + LiftEngineering.ComponentName(component).ToLowerInvariant() +
+                    " costs " + LoanBook.FormatMoney(cost) + ".";
+                return false;
+            }
+            Cash -= cost;
+            SeasonInvestment += cost;
+            LiftEngineering.SetComponentCondition(lift, component, 1.0);
+            LiftEngineering.NoteService(lift, Day, LiftEngineering.ComponentName(component) +
+                " replaced for " + LoanBook.FormatMoney(cost) + ".");
+            lift.StatusNote = LiftEngineering.ComponentName(component) + " replaced";
+            Message = "Replaced the " + LiftEngineering.ComponentName(component).ToLowerInvariant() + " on " +
+                lift.Name + " for " + LoanBook.FormatMoney(cost) + ".";
+            return true;
         }
 
         public Lift FindLift(int id)

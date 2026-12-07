@@ -6,7 +6,8 @@ namespace AlpineResort.Game
     public enum MountainProfile
     {
         Stratton,
-        DenverFrontRange
+        DenverFrontRange,
+        WhistlerBlackcomb
     }
 
     /// <summary>The mountain itself: analytic height field plus a generated mesh, trees and backdrop peaks.</summary>
@@ -25,6 +26,9 @@ namespace AlpineResort.Game
         // 254 cells keeps the collider below Unity's 16-bit mesh index limit.
         private const int ColliderCells = 254;
         public static MountainProfile ActiveProfile = MountainProfile.Stratton;
+        // Full-mountain starts let the forest run right up to the piste edge; the
+        // starter layout keeps a wide cleared corridor around its two trails.
+        public static bool BorderTrails = true;
 
         private Mesh _mesh;
         private Mesh _collisionMesh;
@@ -36,10 +40,16 @@ namespace AlpineResort.Game
         private Color[] _summerPixels;
         private Color[] _seasonalPixels;
         private float _lastSnowCoverage = -1f;
-        private MeshRenderer _treeSnowRenderer;
-        private MeshRenderer _treeSnowLodRenderer;
+        private const int ForestChunkSide = 4;
+        private Transform[] _forestChunks;
+        private bool _forestBuilt;
+        private readonly List<MeshRenderer> _treeSnowRenderers = new List<MeshRenderer>();
+        private readonly List<MeshRenderer> _treeSnowLodRenderers = new List<MeshRenderer>();
         private readonly List<Vector2> _treeSpots = new List<Vector2>();
         private static Texture2D _snowTexture;
+        private static Texture2D _standardSnowTexture;
+        private static Texture2D _whistlerSnowTexture;
+        private static Color[] _whistlerSummerPixels;
         private static Texture2D _snowNormalTexture;
         private static Texture2D _rangeTexture;
         // USGS 3DEP bare-earth DEM, resampled from the Stratton Mountain, Vermont area.
@@ -53,6 +63,41 @@ namespace AlpineResort.Game
         private const float BaseLatitude = 43.11344f;
         private static ushort[] _strattonDem;
 
+        // Whistler Blackcomb is a real 12.8 km x 12.2 km piece of the Fitzsimmons
+        // Range. These bounds contain both summits, the village and the base areas.
+        // The DEM is stored as 10 cm decimetres, north-up, 1024 x 1024.
+        private const int WhistlerDemSide = 1024;
+        private const float WhistlerWest = -123.04f;
+        private const float WhistlerEast = -122.86f;
+        private const float WhistlerSouth = 50.04f;
+        private const float WhistlerNorth = 50.15f;
+        private const float WhistlerBaseElevation = 653f;
+        // 1,528 m of real relief becomes 163 world units: 1 world unit vertically
+        // and horizontally both represent about 9 m, so the DEM is not exaggerated.
+        private const float WhistlerVerticalScale = 0.107f;
+        // 12.8 km across 1,400 world units, with a little latitude compression;
+        // 9 m/unit is the working conversion used by runs, lifts and the skier.
+        public const float WhistlerHorizontalMetersPerWorldUnit = 9f;
+        private static ushort[] _whistlerDem;
+
+        public static float HorizontalWorldToMeters
+        {
+            get
+            {
+                if (ActiveProfile == MountainProfile.WhistlerBlackcomb) return WhistlerHorizontalMetersPerWorldUnit;
+                return ActiveProfile == MountainProfile.Stratton ? StrattonWorldToMeters : 1f;
+            }
+        }
+
+        public static float VerticalWorldToMeters
+        {
+            get
+            {
+                if (ActiveProfile == MountainProfile.WhistlerBlackcomb) return 1f / WhistlerVerticalScale;
+                return HorizontalWorldToMeters;
+            }
+        }
+
         public Mesh TerrainMesh
         {
             get { return _mesh; }
@@ -65,6 +110,8 @@ namespace AlpineResort.Game
 
         public static float SampleHeight(float x, float z)
         {
+            if (ActiveProfile == MountainProfile.WhistlerBlackcomb)
+                return SampleWhistlerHeight(x, z);
             if (ActiveProfile == MountainProfile.Stratton && TrySampleStrattonHeight(x, z, out float strattonHeight))
                 return strattonHeight;
 
@@ -105,6 +152,93 @@ namespace AlpineResort.Game
             height = Mathf.Lerp(height, 3.5f, pad * 0.92f);
 
             return Mathf.Max(0f, height);
+        }
+
+        /// <summary>
+        /// Samples the real Whistler Blackcomb DEM. World X/Z is a direct
+        /// equirectangular projection of 50.04..50.15 N, 123.04..122.86 W, so the
+        /// summits land at their actual relative positions: Whistler south-west of
+        /// the village and Blackcomb north-east of it.
+        /// </summary>
+        private static float SampleWhistlerHeight(float x, float z)
+        {
+            float height;
+            if (!TrySampleWhistlerHeight(x, z, out height))
+            {
+                // Resource-missing fallback. It still uses the real summit anchors
+                // instead of the old invented center, so a broken import degrades
+                // visibly rather than silently becoming a different mountain.
+                const float scale = WhistlerVerticalScale;
+                float whistler = Massif(x, z, -58f, -456f, 390f, 350f,
+                    (2181f - WhistlerBaseElevation) * scale, 1.08f);
+                float blackcomb = Massif(x, z, 616f, -173f, 380f, 340f,
+                    (2436f - WhistlerBaseElevation) * scale, 1.10f);
+                height = Mathf.Max(whistler, blackcomb);
+            }
+
+            // Flat pads for the two village bases. Everything between them stays
+            // as real ski terrain; flattening the whole valley would erase the
+            // Fitzsimmons Creek profile that makes the layout recognizable.
+            height = FlattenPad(height, x, z, 0f, 300f, 150f, 2.4f);
+            // Creekside is the second real Whistler portal at the south end.
+            height = FlattenPad(height, x, z, -301f, -17f, 110f, 2.0f);
+            // Upper Village / Blackcomb base shares the same valley bench.
+            height = FlattenPad(height, x, z, 20f, 260f, 105f, 1.6f);
+            return Mathf.Max(0f, height);
+        }
+
+        private static bool TrySampleWhistlerHeight(float x, float z, out float height)
+        {
+            height = 0f;
+            if (_whistlerDem == null)
+            {
+                TextAsset asset = Resources.Load<TextAsset>("Whistler_DEM");
+                if (asset == null || asset.bytes.Length != WhistlerDemSide * WhistlerDemSide * 2)
+                    return false;
+                byte[] bytes = asset.bytes;
+                _whistlerDem = new ushort[WhistlerDemSide * WhistlerDemSide];
+                for (int i = 0; i < _whistlerDem.Length; i++)
+                    _whistlerDem[i] = (ushort)(bytes[i * 2] | (bytes[i * 2 + 1] << 8));
+            }
+
+            float longitude = WhistlerWest + (x + Size * 0.5f) / Size * (WhistlerEast - WhistlerWest);
+            float latitude = WhistlerSouth + (z + Size * 0.5f) / Size * (WhistlerNorth - WhistlerSouth);
+            float u = Mathf.Clamp01(Mathf.InverseLerp(WhistlerWest, WhistlerEast, longitude)) * (WhistlerDemSide - 1);
+            float v = (1f - Mathf.Clamp01(Mathf.InverseLerp(WhistlerSouth, WhistlerNorth, latitude))) * (WhistlerDemSide - 1);
+            int x0 = Mathf.FloorToInt(u);
+            int z0 = Mathf.FloorToInt(v);
+            int x1 = Mathf.Min(x0 + 1, WhistlerDemSide - 1);
+            int z1 = Mathf.Min(z0 + 1, WhistlerDemSide - 1);
+            float fx = u - x0;
+            float fz = v - z0;
+            float h00 = _whistlerDem[z0 * WhistlerDemSide + x0] * 0.1f;
+            float h10 = _whistlerDem[z0 * WhistlerDemSide + x1] * 0.1f;
+            float h01 = _whistlerDem[z1 * WhistlerDemSide + x0] * 0.1f;
+            float h11 = _whistlerDem[z1 * WhistlerDemSide + x1] * 0.1f;
+            float elevation = Mathf.Lerp(Mathf.Lerp(h00, h10, fx), Mathf.Lerp(h01, h11, fx), fz);
+            height = (elevation - WhistlerBaseElevation) * WhistlerVerticalScale;
+            return true;
+        }
+
+        private static float Massif(float x, float z, float centerX, float centerZ,
+            float radiusX, float radiusZ, float summitHeight, float power)
+        {
+            float dx = (x - centerX) / radiusX;
+            float dz = (z - centerZ) / radiusZ;
+            float distance = Mathf.Sqrt(dx * dx + dz * dz);
+            float shape = Mathf.Clamp01(1f - distance);
+            shape = shape * shape * (3f - 2f * shape);
+            return summitHeight * Mathf.Pow(shape, power);
+        }
+
+        private static float FlattenPad(float height, float x, float z, float centerX, float centerZ,
+            float radius, float padHeight)
+        {
+            float dx = x - centerX;
+            float dz = z - centerZ;
+            float pad = Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dz * dz) / radius);
+            pad = pad * pad * (3f - 2f * pad);
+            return Mathf.Lerp(height, padHeight, pad * 0.92f);
         }
 
         private static bool TrySampleStrattonHeight(float x, float z, out float height)
@@ -156,6 +290,21 @@ namespace AlpineResort.Game
 
         public static bool IsOnPlayableSlope(float x, float z)
         {
+            if (ActiveProfile == MountainProfile.WhistlerBlackcomb)
+            {
+                float peakX = (x - 170f) / 680f;
+                float peakZ = (z + 100f) / 620f;
+                bool mountain = peakX * peakX + peakZ * peakZ <= 1.05f && SampleHeight(x, z) > 1.1f;
+                float villageX = x / 190f;
+                float villageZ = (z - 300f) / 150f;
+                float creekX = (x + 60f) / 125f;
+                float creekZ = (z - 110f) / 115f;
+                float blackX = (x - 20f) / 155f;
+                float blackZ = (z - 260f) / 135f;
+                return mountain || villageX * villageX + villageZ * villageZ <= 1f
+                    || creekX * creekX + creekZ * creekZ <= 1f
+                    || blackX * blackX + blackZ * blackZ <= 1f;
+            }
             if (ActiveProfile == MountainProfile.Stratton)
             {
                 float slopeDx = (x + 150f) / 565f;
@@ -238,7 +387,8 @@ namespace AlpineResort.Game
             transform.position = Vector3.zero;
             BuildMesh();
             BuildBackdrop();
-            ScatterTrees(null);
+            // The forest is built after the lift/run network exists. Doing it here
+            // and again after seeding doubled the most expensive load step.
         }
 
         private void OnDestroy()
@@ -276,7 +426,9 @@ namespace AlpineResort.Game
                     float wz = -half + z * step;
                     float height = SampleHeight(wx, wz);
                     vertices[z * side + x] = new Vector3(wx, height, wz);
-                    uvs[z * side + x] = new Vector2(wx / 26f, wz / 26f);
+                    uvs[z * side + x] = ActiveProfile == MountainProfile.WhistlerBlackcomb
+                        ? new Vector2((wx + Size * 0.5f) / Size, (wz + Size * 0.5f) / Size)
+                        : new Vector2(wx / 26f, wz / 26f);
                 }
             }
 
@@ -317,24 +469,43 @@ namespace AlpineResort.Game
             if (renderer == null)
                 renderer = gameObject.AddComponent<MeshRenderer>();
             _terrainRenderer = renderer;
-            if (_snowTexture == null)
-                _snowTexture = CreateSnowAlbedoTexture();
+            Color[] generatedSummer = null;
+            if (ActiveProfile == MountainProfile.WhistlerBlackcomb)
+            {
+                if (_whistlerSnowTexture == null)
+                    _whistlerSnowTexture = CreateWhistlerGroundTexture(out _whistlerSummerPixels);
+                _snowTexture = _whistlerSnowTexture;
+                generatedSummer = _whistlerSummerPixels;
+            }
+            else
+            {
+                if (_standardSnowTexture == null)
+                    _standardSnowTexture = CreateSnowAlbedoTexture();
+                _snowTexture = _standardSnowTexture;
+            }
             if (_snowNormalTexture == null)
                 _snowNormalTexture = CreateSnowNormalTexture();
-            Material snowMaterial = MeshKit.Textured(_snowTexture, Color.white, 0.24f, new Vector2(1.1f, 1.1f));
+            // Whistler's UVs are already normalized to the playable mesh, so keep the
+            // sampled DEM albedo exactly registered to the terrain (no 10% stretch).
+            Vector2 terrainTiling = ActiveProfile == MountainProfile.WhistlerBlackcomb
+                ? Vector2.one : new Vector2(1.1f, 1.1f);
+            Material snowMaterial = MeshKit.Textured(_snowTexture, Color.white, 0.24f, terrainTiling);
             _terrainMaterial = snowMaterial;
             _winterPixels = _snowTexture.GetPixels();
             _seasonalPixels = new Color[_winterPixels.Length];
             _seasonalTexture = new Texture2D(_snowTexture.width, _snowTexture.height, TextureFormat.RGBA32, true, true);
             _seasonalTexture.name = "Seasonal alpine ground and snow";
-            _seasonalTexture.wrapMode = TextureWrapMode.Repeat;
+            _seasonalTexture.wrapMode = ActiveProfile == MountainProfile.WhistlerBlackcomb
+                ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
             _seasonalTexture.filterMode = FilterMode.Trilinear;
             _seasonalTexture.anisoLevel = 12;
-            _summerPixels = CreateSummerGroundPixels(_snowTexture.width, _snowTexture.height);
+            _summerPixels = generatedSummer ?? CreateSummerGroundPixels(_snowTexture.width, _snowTexture.height);
             snowMaterial.mainTexture = _seasonalTexture;
             if (snowMaterial.HasProperty("_BumpMap"))
             {
                 snowMaterial.SetTexture("_BumpMap", _snowNormalTexture);
+                if (ActiveProfile == MountainProfile.WhistlerBlackcomb)
+                    snowMaterial.SetTextureScale("_BumpMap", new Vector2(24f, 24f));
                 if (snowMaterial.HasProperty("_BumpScale"))
                     // Keep fine snow grain visible without making every gentle slope look rocky.
                     snowMaterial.SetFloat("_BumpScale", 0.18f);
@@ -404,10 +575,12 @@ namespace AlpineResort.Game
             if (_lastSnowCoverage >= 0f && Mathf.Abs(coverage - _lastSnowCoverage) < 0.025f)
                 return;
             _lastSnowCoverage = coverage;
-            if (_treeSnowRenderer != null)
-                _treeSnowRenderer.gameObject.SetActive(coverage >= 0.22f);
-            if (_treeSnowLodRenderer != null)
-                _treeSnowLodRenderer.gameObject.SetActive(coverage >= 0.22f);
+            for (int i = 0; i < _treeSnowRenderers.Count; i++)
+                if (_treeSnowRenderers[i] != null)
+                    _treeSnowRenderers[i].gameObject.SetActive(coverage >= 0.22f);
+            for (int i = 0; i < _treeSnowLodRenderers.Count; i++)
+                if (_treeSnowLodRenderers[i] != null)
+                    _treeSnowLodRenderers[i].gameObject.SetActive(coverage >= 0.22f);
             for (int i = 0; i < _seasonalPixels.Length; i++)
                 _seasonalPixels[i] = Color.Lerp(_summerPixels[i], _winterPixels[i], coverage);
             _seasonalTexture.SetPixels(_seasonalPixels);
@@ -478,6 +651,86 @@ namespace AlpineResort.Game
             texture.SetPixels(pixels);
             texture.Apply(true, false);
             return texture;
+        }
+
+        /// <summary>
+        /// Bakes the real DEM into the terrain albedo. The old texture was tileable
+        /// noise stretched over the mesh, which made every mountain read the same;
+        /// this one follows Whistler's real ridge lines and cliff bands.
+        /// </summary>
+        private static Texture2D CreateWhistlerGroundTexture(out Color[] summerPixels)
+        {
+            // 512² is enough for the 1,400-unit terrain tile and cuts the DEM
+            // bake to a quarter of the pixels; the 1024² DEM still drives geometry.
+            const int size = 512;
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            Color[] winterPixels;
+            CreateWhistlerGroundPixels(size, out winterPixels, out summerPixels);
+
+            Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, true, true);
+            texture.name = "Whistler Blackcomb real elevation snow";
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.filterMode = FilterMode.Trilinear;
+            texture.anisoLevel = 12;
+            texture.SetPixels(winterPixels);
+            texture.Apply(true, false);
+            watch.Stop();
+            Debug.Log("[terrain] baked Whistler DEM albedo in " + watch.ElapsedMilliseconds + " ms");
+            return texture;
+        }
+
+        private static void CreateWhistlerGroundPixels(int size, out Color[] winterPixels, out Color[] summerPixels)
+        {
+            winterPixels = new Color[size * size];
+            summerPixels = new Color[size * size];
+            float half = Size * 0.5f;
+            float step = Size / size;
+            Color winterSnow = new Color(0.88f, 0.93f, 0.99f);
+            Color winterShade = new Color(0.70f, 0.80f, 0.90f);
+            Color rock = new Color(0.29f, 0.29f, 0.31f);
+            Color meadow = new Color(0.24f, 0.34f, 0.18f);
+            Color alpine = new Color(0.42f, 0.42f, 0.36f);
+            Color summerSnow = new Color(0.88f, 0.91f, 0.94f);
+
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size;
+                float z = -half + v * Size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (x + 0.5f) / size;
+                    float wx = -half + u * Size;
+                    float height = SampleWhistlerHeight(wx, z);
+                    float dx = (SampleWhistlerHeight(wx + step, z) - SampleWhistlerHeight(wx - step, z)) / (2f * step);
+                    float dz = (SampleWhistlerHeight(wx, z + step) - SampleWhistlerHeight(wx, z - step)) / (2f * step);
+                    float slope = Mathf.Atan(Mathf.Sqrt(dx * dx + dz * dz)) * Mathf.Rad2Deg;
+                    float altitude = Mathf.Clamp01(height / 165f);
+                    float cliff = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(31f, 53f, slope));
+                    float upperCliff = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(105f, 160f, height)) * 0.32f;
+                    float rockMask = Mathf.Clamp01(cliff * 0.92f + upperCliff * cliff);
+                    float grain = (TileNoise(u, v, 96f, 43f) - 0.5f) * 0.055f +
+                        (TileNoise(u, v, 19f, 7f) - 0.5f) * 0.035f;
+
+                    Color winter = Color.Lerp(winterSnow, winterShade, (1f - altitude) * 0.38f);
+                    winter = Color.Lerp(winter, rock, rockMask);
+                    winter.r = Mathf.Clamp01(winter.r + grain);
+                    winter.g = Mathf.Clamp01(winter.g + grain);
+                    winter.b = Mathf.Clamp01(winter.b + grain * 0.7f);
+                    winter.a = 1f;
+                    winterPixels[y * size + x] = winter;
+
+                    float green = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(78f, 176f, height));
+                    Color summer = Color.Lerp(alpine, meadow, green);
+                    summer = Color.Lerp(summer, rock, rockMask * 0.85f);
+                    float highSnow = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(132f, 163f, height)) * 0.55f;
+                    summer = Color.Lerp(summer, summerSnow, highSnow);
+                    summer.r = Mathf.Clamp01(summer.r + grain * 0.5f);
+                    summer.g = Mathf.Clamp01(summer.g + grain * 0.5f);
+                    summer.b = Mathf.Clamp01(summer.b + grain * 0.5f);
+                    summer.a = 1f;
+                    summerPixels[y * size + x] = summer;
+                }
+            }
         }
 
         private static Texture2D CreateSnowAlbedoTexture()
@@ -594,71 +847,76 @@ namespace AlpineResort.Game
             MeshKit.Create("Range", mesh, rangeMaterial, backdrop.transform);
         }
 
-        /// <summary>Rebuilds the pine forest, keeping clear of the given run corridors.</summary>
-        public void ScatterTrees(System.Collections.Generic.IReadOnlyList<List<Vector3>> runPaths)
+        /// <summary>
+        /// Rebuilds the pine forest, keeping clear of the given run corridors. A normal
+        /// slot load rebuilds every chunk once; later player-built runs pass the new
+        /// path and only the four-by-four chunks it crosses are regenerated.
+        /// </summary>
+        public void ScatterTrees(System.Collections.Generic.IReadOnlyList<List<Vector3>> runPaths,
+            System.Collections.Generic.IReadOnlyList<List<Vector3>> changedPaths = null)
         {
-            _treeSnowRenderer = null;
-            _treeSnowLodRenderer = null;
-            if (_treeSpots.Count == 0)
+            System.Diagnostics.Stopwatch scatterWatch = System.Diagnostics.Stopwatch.StartNew();
+            bool incremental = _forestBuilt && changedPaths != null && _forestChunks != null;
+            if (!incremental)
             {
-                System.Random random = new System.Random(4711);
-                // The original scatter left large empty gaps when viewed from the base lodge.
-                // More deterministic candidates make the forest read as a continuous alpine belt.
-                for (int i = 0; i < 24000; i++)
-                {
-                    float x = (float)(random.NextDouble() * Size - Size * 0.5f);
-                    float z = (float)(random.NextDouble() * Size - Size * 0.5f);
-                    _treeSpots.Add(new Vector2(x, z));
-                }
+                _treeSnowRenderers.Clear();
+                _treeSnowLodRenderers.Clear();
             }
+            EnsureTreeSpots();
 
-            MeshBuilder trunks = new MeshBuilder();
-            MeshBuilder foliageDeep = new MeshBuilder();
-            MeshBuilder foliagePine = new MeshBuilder();
-            MeshBuilder foliageSun = new MeshBuilder();
-            MeshBuilder snowCaps = new MeshBuilder();
-            MeshBuilder distantTrees = new MeshBuilder();
-            MeshBuilder distantSnow = new MeshBuilder();
+            List<Vector2> candidates = new List<Vector2>(_treeSpots.Count + 9000);
+            candidates.AddRange(_treeSpots);
+            if (BorderTrails && runPaths != null)
+                AddTrailEdgeSpots(candidates, runPaths);
+            RunProximityGrid proximity = runPaths != null ? new RunProximityGrid(runPaths, 40f) : null;
+
+            Transform forest = EnsureForestRoot();
+            EnsureForestChunks(forest);
+            bool[] dirty = BuildDirtyChunkSet(incremental ? changedPaths : null);
             int planted = 0;
-
-            for (int i = 0; i < _treeSpots.Count; i++)
+            int rebuilt = 0;
+            for (int chunk = 0; chunk < _forestChunks.Length; chunk++)
             {
-                Vector2 spot = _treeSpots[i];
-                float height = SampleHeight(spot.x, spot.y);
-                if (height < 1.5f || height > 145f)
+                if (!dirty[chunk])
                     continue;
-                if (SlopeDegrees(spot.x, spot.y) > 34f)
-                    continue;
-                float padDx = spot.x - 10f;
-                float padDz = spot.y - 165f;
-                if (padDx * padDx + padDz * padDz < 130f * 130f)
-                    continue;
-                if (IsNearRuns(runPaths, spot.x, spot.y, 22f))
-                    continue;
-
-                float variation = Hash(i * 31 + 17, i * 19 + 5);
-                float scale = (0.78f + variation * 0.62f) * 0.5f;
-                Vector3 basePosition = new Vector3(spot.x, height - 0.4f, spot.y);
-                trunks.AddCylinder(basePosition, 0.32f * scale, 1.85f * scale, 10);
-
-                MeshBuilder foliage = i % 3 == 0 ? foliageDeep : (i % 3 == 1 ? foliagePine : foliageSun);
-                float width = 0.88f + Hash(i * 13 + 3, i * 7 + 29) * 0.32f;
-                float crownStart = 1.15f * scale;
-                Quaternion branchTurn = Quaternion.Euler(0f, variation * 360f, 0f);
-                foliage.AddCone(basePosition + Vector3.up * crownStart, 2.65f * scale * width, 4.45f * scale, 12, branchTurn);
-                foliage.AddCone(basePosition + Vector3.up * (3.2f * scale), 2.0f * scale * width, 4.0f * scale, 12, branchTurn);
-                foliage.AddCone(basePosition + Vector3.up * (5.15f * scale), 1.35f * scale * width, 3.5f * scale, 12, branchTurn);
-                // One compact silhouette per tree is used only at the widest camera zoom.
-                distantTrees.AddCylinder(basePosition, 0.28f * scale, 1.75f * scale, 5);
-                distantTrees.AddCone(basePosition + Vector3.up * (0.8f * scale), 2.25f * scale * width, 7.1f * scale, 7, branchTurn);
-                // Small pale caps make the forest read as an alpine forest from the management camera.
-                snowCaps.AddCone(basePosition + Vector3.up * (crownStart + 2.15f * scale), 1.35f * scale * width, 2.35f * scale, 12, branchTurn);
-                snowCaps.AddCone(basePosition + Vector3.up * (4.25f * scale), 1.05f * scale * width, 2.0f * scale, 12, branchTurn);
-                snowCaps.AddCone(basePosition + Vector3.up * (6.25f * scale), 0.86f * scale * width, 1.95f * scale, 12, branchTurn);
-                distantSnow.AddCone(basePosition + Vector3.up * (3.7f * scale), 1.28f * scale * width, 2.8f * scale, 7, branchTurn);
-                planted++;
+                ClearForestChunk(_forestChunks[chunk]);
+                planted += BuildForestChunk(chunk, _forestChunks[chunk], candidates, runPaths, proximity);
+                rebuilt++;
             }
 
+            if (!incremental)
+            {
+                // Rock shelves are static decoration; rebuilding them with every
+                // player-built trail would reintroduce the hitch the chunks avoid.
+                BuildRockOutcrops(runPaths, proximity);
+                _forestBuilt = true;
+            }
+            RefreshSnowRenderers(forest);
+            scatterWatch.Stop();
+            Debug.Log("[terrain] planted " + planted + " trees from " + candidates.Count +
+                " candidates in " + rebuilt + " chunks in " + scatterWatch.ElapsedMilliseconds +
+                " ms (" + (incremental ? "incremental" : "full") + ")");
+
+            if (planted == 0)
+                Debug.LogWarning("AlpineTerrain: no trees were planted; check the height field.");
+        }
+
+        private void EnsureTreeSpots()
+        {
+            if (_treeSpots.Count > 0)
+                return;
+            System.Random random = new System.Random(4711);
+            // More deterministic candidates make the forest read as a continuous alpine belt.
+            for (int i = 0; i < 24000; i++)
+            {
+                float x = (float)(random.NextDouble() * Size - Size * 0.5f);
+                float z = (float)(random.NextDouble() * Size - Size * 0.5f);
+                _treeSpots.Add(new Vector2(x, z));
+            }
+        }
+
+        private Transform EnsureForestRoot()
+        {
             Transform forest = transform.Find("Forest");
             if (forest == null)
             {
@@ -666,75 +924,253 @@ namespace AlpineResort.Game
                 forestObject.transform.SetParent(transform, false);
                 forest = forestObject.transform;
             }
-            else
-            {
-                for (int i = forest.childCount - 1; i >= 0; i--)
-                {
-                    Transform child = forest.GetChild(i);
-                    if (Application.isPlaying)
-                        Destroy(child.gameObject);
-                    else
-                        DestroyImmediate(child.gameObject);
-                }
-            }
-
-            if (trunks.Triangles.Count > 0)
-            {
-                var detailedRenderers = new List<Renderer>(5);
-                var trunkObject = MeshKit.Create("Trunks", trunks.ToMesh("Tree trunks"),
-                    MeshKit.Lit(new Color(0.27f, 0.16f, 0.105f), 0.01f), forest);
-                detailedRenderers.Add(trunkObject.GetComponent<Renderer>());
-                var deepObject = MeshKit.Create("Pines deep green", foliageDeep.ToMesh("Pines deep green"),
-                    MeshKit.Lit(new Color(0.055f, 0.19f, 0.17f), 0.01f), forest);
-                detailedRenderers.Add(deepObject.GetComponent<Renderer>());
-                var pineObject = MeshKit.Create("Pines alpine green", foliagePine.ToMesh("Pines alpine green"),
-                    MeshKit.Lit(new Color(0.075f, 0.30f, 0.22f), 0.01f), forest);
-                detailedRenderers.Add(pineObject.GetComponent<Renderer>());
-                var sunObject = MeshKit.Create("Pines sunlit green", foliageSun.ToMesh("Pines sunlit green"),
-                    MeshKit.Lit(new Color(0.14f, 0.36f, 0.26f), 0.01f), forest);
-                detailedRenderers.Add(sunObject.GetComponent<Renderer>());
-                GameObject snowCrowns = MeshKit.Create("Fresh snow on pine crowns", snowCaps.ToMesh("Snowy pine crowns"),
-                    MeshKit.Lit(new Color(0.82f, 0.9f, 1f), 0.01f), forest);
-                _treeSnowRenderer = snowCrowns.GetComponent<MeshRenderer>();
-                detailedRenderers.Add(_treeSnowRenderer);
-                if (_lastSnowCoverage >= 0f)
-                    _treeSnowRenderer.gameObject.SetActive(_lastSnowCoverage >= 0.22f);
-
-                GameObject distantPines = MeshKit.Create("Distant forest silhouettes", distantTrees.ToMesh("Distant forest silhouettes"),
-                    MeshKit.Lit(new Color(0.065f, 0.23f, 0.19f), 0.01f), forest);
-                MeshRenderer distantPineRenderer = distantPines.GetComponent<MeshRenderer>();
-                distantPineRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                distantPineRenderer.receiveShadows = false;
-                GameObject distantSnowCaps = MeshKit.Create("Distant snow crowns", distantSnow.ToMesh("Distant snow crowns"),
-                    MeshKit.Lit(new Color(0.82f, 0.9f, 1f), 0.01f), forest);
-                _treeSnowLodRenderer = distantSnowCaps.GetComponent<MeshRenderer>();
-                _treeSnowLodRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                _treeSnowLodRenderer.receiveShadows = false;
-                if (_lastSnowCoverage >= 0f)
-                    _treeSnowLodRenderer.gameObject.SetActive(_lastSnowCoverage >= 0.22f);
-
-                LODGroup forestLod = forest.GetComponent<LODGroup>();
-                if (forestLod == null)
-                    forestLod = forest.gameObject.AddComponent<LODGroup>();
-                forestLod.localReferencePoint = new Vector3(0f, 46f, 0f);
-                forestLod.fadeMode = LODFadeMode.CrossFade;
-                forestLod.animateCrossFading = true;
-                forestLod.SetLODs(new[]
-                {
-                    new LOD(0.38f, detailedRenderers.ToArray()),
-                    new LOD(0.015f, new Renderer[] { distantPineRenderer, _treeSnowLodRenderer })
-                });
-                forestLod.RecalculateBounds();
-                forestLod.size = 280f;
-            }
-
-            // Deep winter blankets the exposed shelves; keep the mountain surface snow-covered.
-
-            if (planted == 0)
-                Debug.LogWarning("AlpineTerrain: no trees were planted; check the height field.");
+            return forest;
         }
 
-        private void BuildRockOutcrops(System.Collections.Generic.IReadOnlyList<List<Vector3>> runPaths)
+        private void EnsureForestChunks(Transform forest)
+        {
+            int chunkCount = ForestChunkSide * ForestChunkSide;
+            if (_forestChunks != null && _forestChunks.Length == chunkCount)
+                return;
+            for (int i = forest.childCount - 1; i >= 0; i--)
+            {
+                GameObject child = forest.GetChild(i).gameObject;
+                if (Application.isPlaying)
+                    Destroy(child);
+                else
+                    DestroyImmediate(child);
+            }
+            _forestChunks = new Transform[chunkCount];
+            for (int i = 0; i < chunkCount; i++)
+            {
+                GameObject chunkObject = new GameObject("Forest chunk " + i);
+                chunkObject.transform.SetParent(forest, false);
+                _forestChunks[i] = chunkObject.transform;
+            }
+            _forestBuilt = false;
+        }
+
+        private bool[] BuildDirtyChunkSet(System.Collections.Generic.IReadOnlyList<List<Vector3>> changedPaths)
+        {
+            int chunkCount = ForestChunkSide * ForestChunkSide;
+            bool[] dirty = new bool[chunkCount];
+            if (changedPaths == null)
+            {
+                for (int i = 0; i < chunkCount; i++)
+                    dirty[i] = true;
+                return dirty;
+            }
+            const float padding = 60f;
+            for (int r = 0; r < changedPaths.Count; r++)
+            {
+                List<Vector3> path = changedPaths[r];
+                if (path == null)
+                    continue;
+                for (int i = 0; i < path.Count; i++)
+                {
+                    Vector3 point = path[i];
+                    int minX = ChunkIndex(point.x - padding);
+                    int maxX = ChunkIndex(point.x + padding);
+                    int minZ = ChunkIndex(point.z - padding);
+                    int maxZ = ChunkIndex(point.z + padding);
+                    for (int z = minZ; z <= maxZ; z++)
+                        for (int x = minX; x <= maxX; x++)
+                            dirty[z * ForestChunkSide + x] = true;
+                }
+            }
+            return dirty;
+        }
+
+        private static int ChunkIndex(float coordinate)
+        {
+            float chunkSize = Size / ForestChunkSide;
+            return Mathf.Clamp(Mathf.FloorToInt((coordinate + Size * 0.5f) / chunkSize), 0, ForestChunkSide - 1);
+        }
+
+        private void ClearForestChunk(Transform chunk)
+        {
+            for (int i = chunk.childCount - 1; i >= 0; i--)
+            {
+                GameObject child = chunk.GetChild(i).gameObject;
+                if (Application.isPlaying)
+                    Destroy(child);
+                else
+                    DestroyImmediate(child);
+            }
+            LODGroup lod = chunk.GetComponent<LODGroup>();
+            if (lod != null)
+                lod.enabled = false;
+        }
+
+        private int BuildForestChunk(int chunkIndex, Transform chunkRoot, List<Vector2> candidates,
+            System.Collections.Generic.IReadOnlyList<List<Vector3>> runPaths, RunProximityGrid proximity)
+        {
+            float chunkSize = Size / ForestChunkSide;
+            int chunkX = chunkIndex % ForestChunkSide;
+            int chunkZ = chunkIndex / ForestChunkSide;
+            float centerX = -Size * 0.5f + (chunkX + 0.5f) * chunkSize;
+            float centerZ = -Size * 0.5f + (chunkZ + 0.5f) * chunkSize;
+
+            MeshBuilder trunks = new MeshBuilder(3200);
+            MeshBuilder foliageDeep = new MeshBuilder(14000);
+            MeshBuilder foliagePine = new MeshBuilder(14000);
+            MeshBuilder foliageSun = new MeshBuilder(14000);
+            MeshBuilder snowCaps = new MeshBuilder(14000);
+            MeshBuilder distantTrees = new MeshBuilder(3200);
+            MeshBuilder distantSnow = new MeshBuilder(3200);
+            int planted = 0;
+            float corridor = BorderTrails ? 6.4f : 22f;
+
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                Vector2 spot = candidates[i];
+                if (ChunkIndex(spot.x) != chunkX || ChunkIndex(spot.y) != chunkZ)
+                    continue;
+                float height = SampleHeight(spot.x, spot.y);
+                float treeLine = ActiveProfile == MountainProfile.WhistlerBlackcomb ? 123f : 145f;
+                if (height < 1.5f || height > treeLine)
+                    continue;
+                if (SlopeDegrees(spot.x, spot.y) > 34f)
+                    continue;
+                float padDx = spot.x - 0f;
+                float padDz = spot.y - 300f;
+                if (padDx * padDx + padDz * padDz < 150f * 150f)
+                    continue;
+                float creekDx = spot.x + 301f;
+                float creekDz = spot.y + 17f;
+                if (creekDx * creekDx + creekDz * creekDz < 110f * 110f)
+                    continue;
+                if (proximity != null ? proximity.IsNear(spot.x, spot.y, corridor) : IsNearRuns(runPaths, spot.x, spot.y, corridor))
+                    continue;
+
+                float variation = Hash(i * 31 + 17, i * 19 + 5);
+                float scale = (0.78f + variation * 0.62f) * 0.5f;
+                Vector3 basePosition = new Vector3(spot.x, height - 0.4f, spot.y);
+                trunks.AddCylinder(basePosition, 0.32f * scale, 1.85f * scale, 7);
+
+                MeshBuilder foliage = i % 3 == 0 ? foliageDeep : (i % 3 == 1 ? foliagePine : foliageSun);
+                float width = 0.88f + Hash(i * 13 + 3, i * 7 + 29) * 0.32f;
+                float crownStart = 1.15f * scale;
+                Quaternion branchTurn = Quaternion.Euler(0f, variation * 360f, 0f);
+                foliage.AddCone(basePosition + Vector3.up * crownStart, 2.65f * scale * width, 4.45f * scale, 9, branchTurn);
+                foliage.AddCone(basePosition + Vector3.up * (3.2f * scale), 2.0f * scale * width, 4.0f * scale, 9, branchTurn);
+                foliage.AddCone(basePosition + Vector3.up * (5.15f * scale), 1.35f * scale * width, 3.5f * scale, 9, branchTurn);
+                distantTrees.AddCylinder(basePosition, 0.28f * scale, 1.75f * scale, 5);
+                distantTrees.AddCone(basePosition + Vector3.up * (0.8f * scale), 2.25f * scale * width, 7.1f * scale, 6, branchTurn);
+                snowCaps.AddCone(basePosition + Vector3.up * (crownStart + 2.15f * scale), 1.35f * scale * width, 2.35f * scale, 9, branchTurn);
+                snowCaps.AddCone(basePosition + Vector3.up * (4.25f * scale), 1.05f * scale * width, 2.0f * scale, 9, branchTurn);
+                snowCaps.AddCone(basePosition + Vector3.up * (6.25f * scale), 0.86f * scale * width, 1.95f * scale, 9, branchTurn);
+                distantSnow.AddCone(basePosition + Vector3.up * (3.7f * scale), 1.28f * scale * width, 2.8f * scale, 6, branchTurn);
+                planted++;
+            }
+
+            if (trunks.Triangles.Count == 0)
+                return 0;
+
+            var detailedRenderers = new List<Renderer>(5);
+            var trunkObject = MeshKit.Create("Trunks", trunks.ToMesh("Tree trunks"),
+                MeshKit.Lit(new Color(0.27f, 0.16f, 0.105f), 0.01f), chunkRoot);
+            detailedRenderers.Add(trunkObject.GetComponent<Renderer>());
+            var deepObject = MeshKit.Create("Pines deep green", foliageDeep.ToMesh("Pines deep green"),
+                MeshKit.Lit(new Color(0.055f, 0.19f, 0.17f), 0.01f), chunkRoot);
+            detailedRenderers.Add(deepObject.GetComponent<Renderer>());
+            var pineObject = MeshKit.Create("Pines alpine green", foliagePine.ToMesh("Pines alpine green"),
+                MeshKit.Lit(new Color(0.075f, 0.30f, 0.22f), 0.01f), chunkRoot);
+            detailedRenderers.Add(pineObject.GetComponent<Renderer>());
+            var sunObject = MeshKit.Create("Pines sunlit green", foliageSun.ToMesh("Pines sunlit green"),
+                MeshKit.Lit(new Color(0.14f, 0.36f, 0.26f), 0.01f), chunkRoot);
+            detailedRenderers.Add(sunObject.GetComponent<Renderer>());
+            GameObject snowCrowns = MeshKit.Create("Fresh snow on pine crowns", snowCaps.ToMesh("Snowy pine crowns"),
+                MeshKit.Lit(new Color(0.82f, 0.9f, 1f), 0.01f), chunkRoot);
+            MeshRenderer snowRenderer = snowCrowns.GetComponent<MeshRenderer>();
+            _treeSnowRenderers.Add(snowRenderer);
+            detailedRenderers.Add(snowRenderer);
+            if (_lastSnowCoverage >= 0f)
+                snowRenderer.gameObject.SetActive(_lastSnowCoverage >= 0.22f);
+
+            GameObject distantPines = MeshKit.Create("Distant forest silhouettes", distantTrees.ToMesh("Distant forest silhouettes"),
+                MeshKit.Lit(new Color(0.065f, 0.23f, 0.19f), 0.01f), chunkRoot);
+            MeshRenderer distantPineRenderer = distantPines.GetComponent<MeshRenderer>();
+            distantPineRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            distantPineRenderer.receiveShadows = false;
+            GameObject distantSnowCaps = MeshKit.Create("Distant snow crowns", distantSnow.ToMesh("Distant snow crowns"),
+                MeshKit.Lit(new Color(0.82f, 0.9f, 1f), 0.01f), chunkRoot);
+            MeshRenderer distantSnowRenderer = distantSnowCaps.GetComponent<MeshRenderer>();
+            _treeSnowLodRenderers.Add(distantSnowRenderer);
+            distantSnowRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            distantSnowRenderer.receiveShadows = false;
+            if (_lastSnowCoverage >= 0f)
+                distantSnowRenderer.gameObject.SetActive(_lastSnowCoverage >= 0.22f);
+
+            LODGroup forestLod = chunkRoot.GetComponent<LODGroup>();
+            if (forestLod == null)
+                forestLod = chunkRoot.gameObject.AddComponent<LODGroup>();
+            forestLod.enabled = true;
+            forestLod.localReferencePoint = new Vector3(centerX, 46f, centerZ);
+            forestLod.fadeMode = LODFadeMode.CrossFade;
+            forestLod.animateCrossFading = true;
+            forestLod.SetLODs(new[]
+            {
+                new LOD(0.38f, detailedRenderers.ToArray()),
+                new LOD(0.015f, new Renderer[] { distantPineRenderer, distantSnowRenderer })
+            });
+            forestLod.RecalculateBounds();
+            forestLod.size = 280f;
+            return planted;
+        }
+
+        private void RefreshSnowRenderers(Transform forest)
+        {
+            _treeSnowRenderers.Clear();
+            _treeSnowLodRenderers.Clear();
+            MeshRenderer[] renderers = forest.GetComponentsInChildren<MeshRenderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                MeshRenderer renderer = renderers[i];
+                if (renderer.gameObject.name == "Fresh snow on pine crowns")
+                {
+                    _treeSnowRenderers.Add(renderer);
+                    if (_lastSnowCoverage >= 0f)
+                        renderer.gameObject.SetActive(_lastSnowCoverage >= 0.22f);
+                }
+                else if (renderer.gameObject.name == "Distant snow crowns")
+                {
+                    _treeSnowLodRenderers.Add(renderer);
+                    if (_lastSnowCoverage >= 0f)
+                        renderer.gameObject.SetActive(_lastSnowCoverage >= 0.22f);
+                }
+            }
+        }
+
+        private static void AddTrailEdgeSpots(List<Vector2> spots, System.Collections.Generic.IReadOnlyList<List<Vector3>> runPaths)
+        {
+            for (int r = 0; r < runPaths.Count; r++)
+            {
+                List<Vector3> path = runPaths[r];
+                if (path == null)
+                    continue;
+                for (int i = 0; i < path.Count - 2; i += 2)
+                {
+                    Vector3 forward = path[i + 1] - path[i];
+                    forward.y = 0f;
+                    if (forward.sqrMagnitude < 0.001f)
+                        continue;
+                    forward.Normalize();
+                    Vector3 right = Vector3.Cross(Vector3.up, forward);
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        for (float distance = 7.5f; distance <= 16f; distance += 4.2f)
+                        {
+                            Vector3 point = path[i] + right * (side * distance);
+                            spots.Add(new Vector2(point.x, point.z));
+                        }
+                    }
+                }
+            }
+        }
+
+        private void BuildRockOutcrops(System.Collections.Generic.IReadOnlyList<List<Vector3>> runPaths,
+            RunProximityGrid proximity)
         {
             Transform oldRocks = transform.Find("Rock outcrops");
             if (oldRocks != null)
@@ -753,16 +1189,18 @@ namespace AlpineResort.Game
             System.Random random = new System.Random(9137);
 
             // Place clustered, faceted rock shelves on steep exposed ground and away from ski corridors.
-            float profileX = ActiveProfile == MountainProfile.Stratton ? -155f : -270f;
-            float profileZ = ActiveProfile == MountainProfile.Stratton ? -80f : -520f;
+            float profileX = ActiveProfile == MountainProfile.Stratton ? -155f
+                : ActiveProfile == MountainProfile.WhistlerBlackcomb ? 170f : -270f;
+            float profileZ = ActiveProfile == MountainProfile.Stratton ? -80f
+                : ActiveProfile == MountainProfile.WhistlerBlackcomb ? -100f : -520f;
             for (int i = 0; i < 8500; i++)
             {
                 float x = profileX + (float)(random.NextDouble() * 900.0 - 450.0);
                 float z = profileZ + (float)(random.NextDouble() * 900.0 - 450.0);
                 float height = SampleHeight(x, z);
-                if (height < 22f || height > 370f || SlopeDegrees(x, z) < 29f)
+                if (height < 22f || height > 780f || SlopeDegrees(x, z) < 29f)
                     continue;
-                if (IsNearRuns(runPaths, x, z, 38f))
+                if (proximity != null ? proximity.IsNear(x, z, 38f) : IsNearRuns(runPaths, x, z, 38f))
                     continue;
                 if (random.NextDouble() > 0.105)
                     continue;
@@ -822,6 +1260,77 @@ namespace AlpineResort.Game
                 Vector3 peak = basePoint + rotation * new Vector3(0f, ry, 0f);
                 mesh.AddTriangle(upper[i], upper[next], peak, Vector3.up + outward * 0.05f,
                     Vector2.zero, Vector2.one, new Vector2(0.5f, 1f));
+            }
+        }
+
+        /// <summary>Spatial hash of trail segments used by the tree and rock scatter passes.</summary>
+        private sealed class RunProximityGrid
+        {
+            private const float CellSize = 48f;
+            private readonly int _side;
+            private readonly List<int>[] _cells;
+            private readonly Vector2[] _start;
+            private readonly Vector2[] _end;
+
+            public RunProximityGrid(System.Collections.Generic.IReadOnlyList<List<Vector3>> runPaths, float maxClearance)
+            {
+                _side = Mathf.CeilToInt(Size / CellSize);
+                _cells = new List<int>[_side * _side];
+                List<Vector2> starts = new List<Vector2>(2048);
+                List<Vector2> ends = new List<Vector2>(2048);
+                for (int r = 0; r < runPaths.Count; r++)
+                {
+                    List<Vector3> path = runPaths[r];
+                    if (path == null)
+                        continue;
+                    for (int i = 0; i < path.Count - 1; i++)
+                    {
+                        Vector2 a = new Vector2(path[i].x, path[i].z);
+                        Vector2 b = new Vector2(path[i + 1].x, path[i + 1].z);
+                        int segment = starts.Count;
+                        starts.Add(a);
+                        ends.Add(b);
+                        int minX = CellIndex(Mathf.Min(a.x, b.x) - maxClearance);
+                        int maxX = CellIndex(Mathf.Max(a.x, b.x) + maxClearance);
+                        int minZ = CellIndex(Mathf.Min(a.y, b.y) - maxClearance);
+                        int maxZ = CellIndex(Mathf.Max(a.y, b.y) + maxClearance);
+                        for (int z = minZ; z <= maxZ; z++)
+                            for (int x = minX; x <= maxX; x++)
+                            {
+                                int cell = z * _side + x;
+                                if (_cells[cell] == null)
+                                    _cells[cell] = new List<int>(4);
+                                _cells[cell].Add(segment);
+                            }
+                    }
+                }
+                _start = starts.ToArray();
+                _end = ends.ToArray();
+            }
+
+            public bool IsNear(float x, float z, float clearance)
+            {
+                List<int> candidates = _cells[CellIndex(z) * _side + CellIndex(x)];
+                if (candidates == null)
+                    return false;
+                float limit = clearance * clearance;
+                Vector2 point = new Vector2(x, z);
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    int index = candidates[i];
+                    Vector2 a = _start[index];
+                    Vector2 segment = _end[index] - a;
+                    float t = segment.sqrMagnitude < 0.001f ? 0f
+                        : Mathf.Clamp01(Vector2.Dot(point - a, segment) / segment.sqrMagnitude);
+                    if ((a + segment * t - point).sqrMagnitude < limit)
+                        return true;
+                }
+                return false;
+            }
+
+            private int CellIndex(float value)
+            {
+                return Mathf.Clamp(Mathf.FloorToInt((value + Size * 0.5f) / CellSize), 0, _side - 1);
             }
         }
 

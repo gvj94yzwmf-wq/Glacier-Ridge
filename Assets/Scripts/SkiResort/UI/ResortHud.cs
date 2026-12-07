@@ -9,19 +9,22 @@ using UnityEngine.InputSystem;
 namespace AlpineResort.UI
 {
     /// <summary>All management UI, drawn with IMGUI so the game needs no prefabs or UI assets.</summary>
-    public sealed class ResortHud : MonoBehaviour
+    public sealed partial class ResortHud : MonoBehaviour
     {
         public ResortGame Game;
         public bool SkiMode;
 
         public bool PointerOverUi { get; private set; }
         public bool IsTyping { get; private set; }
+        public bool TutorialOpen { get { return _tutorialOpen; } }
 
         private int _tab;
+        private int _techBranch;
         private Vector2 _scroll;
         private string _loanAmount = "150000";
         private int _termIndex = 1;
         private int _mountainChoice;
+        private int _layoutChoice;
         private string _repayAmount = "25000";
 
         private Rect _topBar;
@@ -47,6 +50,8 @@ namespace AlpineResort.UI
         private GUIStyle _tooltipStyle;
         private GUIStyle _centerLabel;
         private GUIStyle _metricLabel;
+        private GUIStyle _techNodeTitle;
+        private GUIStyle _techNodeBlurb;
         private bool _stylesReady;
         private bool _styleContrast;
         private int _styleWidth;
@@ -60,8 +65,28 @@ namespace AlpineResort.UI
         private bool _showCameraControls = true;
         private bool _snowGunDropdownOpen;
         private Vector2 _seasonReviewScroll;
+        private bool _tutorialOpen;
+        private bool _tutorialResumePaused;
+        private int _tutorialStep;
+        private const string TutorialSeenKey = "GlacierRidge.TutorialSeen";
 
         private static readonly string[] TabNames = { "Resort", "Build", "Finance", "Stocks", "Research", "Look & Feel" };
+        private static readonly string[] TutorialTitles =
+        {
+            "WELCOME TO THE MOUNTAIN",
+            "LOOK AROUND",
+            "BUILD A LIFT AND A TRAIL",
+            "RUN THE DAY",
+            "SKI IT YOURSELF"
+        };
+        private static readonly string[] TutorialBodies =
+        {
+            "You run a ski resort. Keep the lifts turning, the pistes covered and the guests happy.\n\nThis short tour covers the five controls you will use every day.",
+            "Right-drag to orbit the mountain, WASD to pan, and the mouse wheel or +/- to zoom.\n\nTab opens and closes the management panel. Home focuses the base area.",
+            "Open the Build tab, choose a lift or a trail, then click its two endpoints on the mountain.\n\nA trail only earns money when a lift top is within 140 m of the trail top. The preview tells you whether the route is connected.",
+            "Space pauses, 1/2/3 set speed and N advances one day. Grooming and snowmaking run overnight.\n\nWatch the mountain card: powder, corduroy, packed snow and ice all ski differently, and skiers leave matching tracks.",
+            "Press F to ski the selected run. A/D turn, W tucks, S brakes, Space jumps and R restarts. Esc returns to management.\n\nThat is everything you need to start. Have a good season."
+        };
         private static readonly string[] TermNames = { "6 mo", "1 yr", "2 yr", "3 yr" };
         private static readonly int[] TermDays = { 180, 365, 730, 1095 };
 
@@ -75,7 +100,12 @@ namespace AlpineResort.UI
 
         public void ResetForSlot(MountainProfile mountain)
         {
-            _mountainChoice = mountain == MountainProfile.Stratton ? 0 : 1;
+            _mountainChoice = mountain == MountainProfile.Stratton ? 0
+                : mountain == MountainProfile.WhistlerBlackcomb ? 2 : 1;
+            _layoutChoice = Game != null && Game.Layout == ResortLayoutMode.FullMountain ? 1 : 0;
+            _tutorialOpen = false;
+            _tutorialStep = 0;
+            _tutorialResumePaused = false;
             _tab = 0;
             _scroll = Vector2.zero;
             SkiMode = false;
@@ -127,6 +157,8 @@ namespace AlpineResort.UI
             _wrap.normal.textColor = _highContrast ? Color.white : new Color(0.87f, 0.9f, 0.95f);
             _small = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(14f * uiScale), richText = true };
             _small.normal.textColor = _highContrast ? new Color(0.9f, 0.94f, 1f) : new Color(0.76f, 0.82f, 0.9f);
+            _techNodeTitle = new GUIStyle(_label) { wordWrap = true, clipping = TextClipping.Clip };
+            _techNodeBlurb = new GUIStyle(_small) { fontSize = Mathf.RoundToInt(11f * uiScale), wordWrap = true, clipping = TextClipping.Clip };
             _centerLabel = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(14f * uiScale), alignment = TextAnchor.MiddleCenter, richText = true };
             _centerLabel.normal.textColor = new Color(0.8f, 0.85f, 0.92f);
             _value = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(21f * uiScale), fontStyle = FontStyle.Bold, richText = true };
@@ -194,17 +226,23 @@ namespace AlpineResort.UI
             return texture;
         }
 
-        private void OnGUI()
+        private void DrawLegacyOnGUI()
         {
             if (Game == null || Game.Sim == null)
                 return;
 
             EnsureStyles();
-            UpdateInteractionFlags();
+            LegacyUpdateInteractionFlags();
 
             if (Game.MenuOpen)
             {
                 DrawLoadingScreen();
+                return;
+            }
+
+            if (_tutorialOpen)
+            {
+                DrawTutorial();
                 return;
             }
 
@@ -257,7 +295,7 @@ namespace AlpineResort.UI
             GUI.Label(new Rect(rect.x + 3f, rect.y + 2f, rect.width - 6f, rect.height - 4f), GUI.tooltip, _tooltipStyle);
         }
 
-        public bool IsPointerOverUiAt(Vector2 screenPosition)
+        public bool LegacyIsPointerOverUiAt(Vector2 screenPosition)
         {
             Vector2 mouse = new Vector2(screenPosition.x, Screen.height - screenPosition.y);
             float panelWidth = Mathf.Min(Screen.width - 24f, Mathf.Clamp(Screen.width * 0.36f, 320f, 470f));
@@ -284,8 +322,14 @@ namespace AlpineResort.UI
             return over;
         }
 
-        private void UpdateInteractionFlags()
+        private void LegacyUpdateInteractionFlags()
         {
+            if (_tutorialOpen)
+            {
+                PointerOverUi = true;
+                IsTyping = false;
+                return;
+            }
             Vector2 mouse = GuiMousePosition();
             _panel.x = 14f;
             _panel.y = 140f;
@@ -338,14 +382,21 @@ namespace AlpineResort.UI
             GUI.Label(new Rect(left, Screen.height * 0.095f + 88f, contentWidth, 28f), "CHOOSE YOUR MOUNTAIN", _h2);
 
             float choiceY = Screen.height * 0.095f + 120f;
-            float choiceWidth = Mathf.Min(300f, (contentWidth - 16f) * 0.5f);
-            MountainProfile selected = _mountainChoice == 0 ? MountainProfile.Stratton : MountainProfile.DenverFrontRange;
+            float choiceWidth = Mathf.Min(280f, (contentWidth - 24f) / 3f);
+            MountainProfile selected = _mountainChoice == 0 ? MountainProfile.Stratton
+                : _mountainChoice == 2 ? MountainProfile.WhistlerBlackcomb : MountainProfile.DenverFrontRange;
             DrawMountainChoice(new Rect(left, choiceY, choiceWidth, 54f), "STRATTON  /  VERMONT",
-                "Stratton DEM · 2,000 ft vertical", selected == MountainProfile.Stratton);
-            DrawMountainChoice(new Rect(left + choiceWidth + 12f, choiceY, choiceWidth, 54f), "DENVER  /  FRONT RANGE",
-                "High plains · stepped Rocky Mountain foothills", selected == MountainProfile.DenverFrontRange);
+                "Stratton DEM · 2,000 ft vertical", selected == MountainProfile.Stratton, 0);
+            DrawMountainChoice(new Rect(left + choiceWidth + 12f, choiceY, choiceWidth, 54f), "WHISTLER  /  BC",
+                "Whistler + Blackcomb · two peaks", selected == MountainProfile.WhistlerBlackcomb, 2);
+            DrawMountainChoice(new Rect(left + (choiceWidth + 12f) * 2f, choiceY, choiceWidth, 54f), "DENVER  /  FRONT RANGE",
+                "High plains · Rocky Mountain foothills", selected == MountainProfile.DenverFrontRange, 1);
 
-            float cardsY = choiceY + 78f;
+            float layoutY = choiceY + 66f;
+            DrawLayoutChoice(new Rect(left, layoutY, contentWidth, 42f),
+                "STARTER  /  ONE LIFT + TWO TRAILS", "FULL MOUNTAIN  /  REAL LIFT + TRAIL NETWORK");
+
+            float cardsY = choiceY + 124f;
             float gap = 14f;
             float cardWidth = (contentWidth - gap * 2f) / 3f;
             float cardHeight = Mathf.Min(236f, Screen.height - cardsY - 74f);
@@ -379,7 +430,7 @@ namespace AlpineResort.UI
                     GUI.Label(new Rect(card.x + 18f, card.y + 91f, card.width - 36f, 54f),
                         data.HoursPlayed.ToString("0.0") + " HOURS PLAYED\n" + data.SeasonsCompleted + " SEASONS  ·  DAY " + data.Day, _wrap);
                     GUI.Label(new Rect(card.x + 18f, card.y + 149f, card.width - 36f, 18f),
-                        data.Mountain == MountainProfile.Stratton ? "STRATTON, VT" : "DENVER FRONT RANGE", _small);
+                        MountainLabel(data.Mountain) + "  ·  " + MountainNetwork.LayoutName(data.Layout), _small);
                 }
 
                 float buttonY = card.yMax - 54f;
@@ -388,12 +439,12 @@ namespace AlpineResort.UI
                     if (GUI.Button(new Rect(card.x + 14f, buttonY, card.width * 0.46f, 38f), "CONTINUE", _button))
                         Game.ContinueSlot(i);
                     if (GUI.Button(new Rect(card.x + card.width * 0.51f, buttonY, card.width * 0.45f - 14f, 38f), "NEW / REPLACE", _smallButton))
-                        Game.BeginNewSlot(i, selected);
+                        Game.BeginNewSlot(i, selected, SelectedLayout);
                 }
                 else if (GUI.Button(new Rect(card.x + 14f, buttonY, card.width - 28f, 38f),
                     string.IsNullOrEmpty(slotLoadError) ? "CREATE NEW RESORT" : "REPLACE DAMAGED SAVE", _button))
                 {
-                    Game.BeginNewSlot(i, selected);
+                    Game.BeginNewSlot(i, selected, SelectedLayout);
                 }
             }
 
@@ -409,7 +460,7 @@ namespace AlpineResort.UI
             }
         }
 
-        private void DrawMountainChoice(Rect rect, string title, string subtitle, bool selected)
+        private void DrawMountainChoice(Rect rect, string title, string subtitle, bool selected, int index)
         {
             GUI.color = selected ? new Color(0.21f, 0.34f, 0.42f, 0.98f) : new Color(0.07f, 0.11f, 0.16f, 0.94f);
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
@@ -419,7 +470,99 @@ namespace AlpineResort.UI
             GUI.Label(new Rect(rect.x + 12f, rect.y + 6f, rect.width - 20f, 19f), title, _label);
             GUI.Label(new Rect(rect.x + 12f, rect.y + 27f, rect.width - 20f, 17f), subtitle, _small);
             if (GUI.Button(rect, GUIContent.none, GUIStyle.none))
-                _mountainChoice = title.StartsWith("STRATTON") ? 0 : 1;
+                _mountainChoice = index;
+        }
+
+        private ResortLayoutMode SelectedLayout
+        {
+            get { return _layoutChoice == 1 ? ResortLayoutMode.FullMountain : ResortLayoutMode.Starter; }
+        }
+
+        private void DrawLayoutChoice(Rect rect, string starter, string full)
+        {
+            GUI.Label(new Rect(rect.x, rect.y - 2f, rect.width, 18f), "DAY-ONE LAYOUT", _metricLabel);
+            float buttonY = rect.y + 17f;
+            float width = (rect.width - 12f) * 0.5f;
+            DrawLayoutButton(new Rect(rect.x, buttonY, width, 30f), starter, 0);
+            DrawLayoutButton(new Rect(rect.x + width + 12f, buttonY, width, 30f), full, 1);
+        }
+
+        private void DrawLayoutButton(Rect rect, string label, int index)
+        {
+            bool selected = _layoutChoice == index;
+            GUI.color = selected ? new Color(0.21f, 0.34f, 0.42f, 0.98f) : new Color(0.07f, 0.11f, 0.16f, 0.94f);
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(rect.x + 10f, rect.y + 7f, rect.width - 20f, 18f), label, _small);
+            if (GUI.Button(rect, GUIContent.none, GUIStyle.none))
+                _layoutChoice = index;
+        }
+
+        private static string MountainLabel(MountainProfile profile)
+        {
+            switch (profile)
+            {
+                case MountainProfile.WhistlerBlackcomb: return "WHISTLER BLACKCOMB, BC";
+                case MountainProfile.DenverFrontRange: return "DENVER FRONT RANGE";
+                default: return "STRATTON, VT";
+            }
+        }
+
+        /// <summary>Shows the short first-run basics once per machine.</summary>
+        public void ShowTutorial()
+        {
+            if (Game == null || Game.MenuOpen || PlayerPrefs.GetInt(TutorialSeenKey, 0) != 0)
+                return;
+            _tutorialResumePaused = Game.Paused;
+            _tutorialOpen = true;
+            _tutorialStep = 0;
+            Game.Paused = true;
+        }
+
+        private void DrawTutorial()
+        {
+            GUI.color = new Color(0.008f, 0.02f, 0.035f, 0.76f);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            float width = Mathf.Min(660f, Screen.width - 28f);
+            float height = Mathf.Min(392f, Screen.height - 28f);
+            Rect panel = new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
+            DrawRetroPanel(panel, new Color(0.025f, 0.055f, 0.085f, 0.99f));
+
+            float pad = 24f;
+            GUI.Label(new Rect(panel.x + pad, panel.y + 18f, panel.width - pad * 2f, 24f),
+                "MOUNTAIN BASICS   /   " + (_tutorialStep + 1) + " OF " + TutorialTitles.Length, _metricLabel);
+            GUI.Label(new Rect(panel.x + pad, panel.y + 46f, panel.width - pad * 2f, 34f),
+                TutorialTitles[_tutorialStep], _h2);
+            GUI.color = new Color(0.95f, 0.62f, 0.22f);
+            GUI.DrawTexture(new Rect(panel.x + pad, panel.y + 86f, panel.width - pad * 2f, 2f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(panel.x + pad, panel.y + 102f, panel.width - pad * 2f, 190f),
+                TutorialBodies[_tutorialStep], _wrap);
+
+            float buttonY = panel.yMax - 58f;
+            if (GUI.Button(new Rect(panel.x + pad, buttonY, 92f, 38f), "SKIP", _smallButton))
+                CloseTutorial();
+            if (_tutorialStep > 0 && GUI.Button(new Rect(panel.xMax - pad - 220f, buttonY, 100f, 38f), "BACK", _smallButton))
+                _tutorialStep--;
+            string next = _tutorialStep >= TutorialTitles.Length - 1 ? "FINISH" : "NEXT";
+            if (GUI.Button(new Rect(panel.xMax - pad - 108f, buttonY, 108f, 38f), next, _button))
+            {
+                if (_tutorialStep >= TutorialTitles.Length - 1)
+                    CloseTutorial();
+                else
+                    _tutorialStep++;
+            }
+        }
+
+        private void CloseTutorial()
+        {
+            _tutorialOpen = false;
+            PlayerPrefs.SetInt(TutorialSeenKey, 1);
+            PlayerPrefs.Save();
+            if (Game != null && !Game.MenuOpen)
+                Game.Paused = _tutorialResumePaused;
         }
 
         private void DrawCameraControls()
@@ -433,8 +576,11 @@ namespace AlpineResort.UI
                 Game.Orbit.Zoom(-1f);
             if (GUI.Button(new Rect(_cameraControls.x + 106f, _cameraControls.y + 30f, 52f, 32f), "RESET", _smallButton))
                 Game.Orbit.FocusOn(AlpineTerrain.ActiveProfile == MountainProfile.Stratton
-                    ? new Vector3(-150f, 105f, -80f) : new Vector3(-210f, 440f, -335f),
-                    AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? 320f : 390f);
+                    ? new Vector3(-150f, 105f, -80f)
+                    : AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb
+                        ? new Vector3(170f, 105f, -100f) : new Vector3(-210f, 440f, -335f),
+                    AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? 320f
+                        : AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb ? 650f : 390f);
         }
 
         private void DrawSeasonEnd()
@@ -548,7 +694,7 @@ namespace AlpineResort.UI
                 ? new Color(1f, 0.52f, 0.32f) : new Color(0.55f, 0.84f, 1f);
             DrawBar(bar, packRatio, packColor, new Color(0.18f, 0.22f, 0.28f));
             GUILayout.Label(Game.Sim.SeasonReviewPending ? "YEAR-END REVIEW READY" : Game.Sim.SeasonComplete ? "WINTER CLOSED · LOW SNOW"
-                : Game.Paused ? "SIMULATION PAUSED" : "SEASON ENDS BELOW 25 cm", _small);
+                : Game.Paused ? "SIMULATION PAUSED" : "SEASON ENDS <25 cm", _small);
             GUILayout.EndVertical();
 
             GUILayout.EndHorizontal();
@@ -643,7 +789,7 @@ namespace AlpineResort.UI
             float buttonWidth = Screen.width < 500f ? 104f : Screen.width < 700f ? 112f : 132f;
             float buttonX = Screen.width - buttonWidth - 12f;
             bool showSeasonTimeline = Screen.width >= 860f;
-            float phaseWidth = showSeasonTimeline ? Mathf.Clamp(Screen.width * 0.2f, 150f, 220f) : 0f;
+            float phaseWidth = showSeasonTimeline ? Mathf.Clamp(Screen.width * 0.22f, 190f, 300f) : 0f;
             float phaseX = showSeasonTimeline ? buttonX - phaseWidth - 14f : buttonX;
             float dateWidth = Mathf.Max(44f, phaseX - dateX - 14f);
             string calendarText = Screen.width < 500f
@@ -655,15 +801,17 @@ namespace AlpineResort.UI
             if (showSeasonTimeline)
             {
                 float phase = ((calendar.Month == 12 || calendar.Month <= 2) ? 0 : calendar.Month <= 5 ? 1 : calendar.Month <= 8 ? 2 : 3);
-                string[] seasonNames = Screen.width >= 1100f ? new[] { "WINTER", "SPRING", "SUMMER", "AUTUMN" } : new[] { "WIN", "SPR", "SUM", "AUT" };
+                float segmentWidth = phaseWidth / 4f;
+                string[] seasonNames = segmentWidth >= 62f
+                    ? new[] { "WINTER", "SPRING", "SUMMER", "AUTUMN" }
+                    : new[] { "WIN", "SPR", "SUM", "AUT" };
                 for (int i = 0; i < 4; i++)
                 {
-                    float segmentWidth = phaseWidth / 4f;
-                    Rect segment = new Rect(phaseX + i * segmentWidth, 108f, segmentWidth - 3f, 18f);
+                    Rect segment = new Rect(phaseX + i * segmentWidth, 106f, segmentWidth - 3f, 23f);
                     GUI.color = i == phase ? new Color(0.94f, 0.65f, 0.24f) : new Color(0.16f, 0.23f, 0.29f);
                     GUI.DrawTexture(segment, Texture2D.whiteTexture);
                     GUI.color = Color.white;
-                    GUI.Label(segment, seasonNames[i], _centerLabel);
+                    GUI.Label(segment, seasonNames[i], _metricLabel);
                 }
             }
             GUI.enabled = !calendar.SeasonComplete && !calendar.SeasonReviewPending && !calendar.Bankruptcy;
@@ -692,29 +840,45 @@ namespace AlpineResort.UI
 
         private void DrawFirstSeasonBriefing(ResortSim sim)
         {
+            bool fullMountain = Game != null && Game.Layout == ResortLayoutMode.FullMountain;
             GUILayout.BeginVertical(_card);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("FIRST-SEASON FIELD GUIDE", _h2);
+            GUILayout.Label(fullMountain ? "FULL-MOUNTAIN BRIEFING" : "FIRST-SEASON FIELD GUIDE", _h2);
             GUILayout.FlexibleSpace();
             if (GUILayout.Button(_briefingCollapsed ? "+" : "−", _smallButton, GUILayout.Width(34f), GUILayout.Height(24f)))
                 _briefingCollapsed = !_briefingCollapsed;
             GUILayout.EndHorizontal();
             if (!_briefingCollapsed)
             {
-                GUILayout.Label("Your opening chair and two pistes are ready. Check the daily report, then invest where it identifies a bottleneck.", _wrap);
-                GUILayout.Label((sim.SkiableRuns >= 2 ? "✓" : "○") + " Service: open lift-served terrain", _small);
-                GUILayout.Label((sim.LastCapacity > 0.0 && sim.LastDemand <= sim.LastCapacity ? "✓" : "○") + " Flow: keep lift seats close to guest demand", _small);
-                GUILayout.Label((sim.Runs.Count >= 3 && sim.SkiableRuns >= 3 ? "✓" : "○") + " Growth: add a trail that your lift can serve", _small);
-                GUILayout.Label((sim.Reputation >= 65.0 ? "✓" : "○") + " Experience: build reputation to 65", _small);
-                GUILayout.Label("Piste Map shows snow depth and auto-grooming. An unserved trail earns no guest visits.", _small);
-                GUILayout.Space(3f);
-                GUILayout.Label("OPENING WINTER  ·  $50K AT YEAR END", _label);
-                GUILayout.Label(sim.CurrentChallengeGoal, _small);
-                GUILayout.Label(sim.CurrentChallengeAdvice, _small);
-                GUILayout.Label("Progress " + Mathf.RoundToInt((float)(sim.ChallengeProgress * 100.0)) + "%" +
-                    (sim.Last.Day > 0 ? " · today " + (sim.Last.ChallengeProgressChange >= 0.0 ? "+" : "") + Mathf.RoundToInt((float)(sim.Last.ChallengeProgressChange * 100.0)) + " pts" : ""), _small);
-                Rect firstGoal = GUILayoutUtility.GetRect(_panel.width - 64f, 8f);
-                DrawBar(firstGoal, (float)sim.ChallengeProgress, sim.CurrentChallengeComplete ? new Color(0.42f, 0.88f, 0.6f) : new Color(0.96f, 0.66f, 0.25f), new Color(0.16f, 0.2f, 0.26f));
+                if (fullMountain)
+                {
+                    GUILayout.Label("The whole named network is open and staffed. Learn the mountain, watch the surface mix, then ski it yourself.", _wrap);
+                    GUILayout.Label("✓ Service: " + sim.Lifts.Count + " lifts and " + sim.Runs.Count + " named pistes", _small);
+                    GUILayout.Label((sim.LastCapacity > 0.0 && sim.LastDemand <= sim.LastCapacity ? "✓" : "○") + " Flow: keep lift seats close to guest demand", _small);
+                    GUILayout.Label("○ Growth: add terrain or upgrade a lift where demand outruns capacity", _small);
+                    GUILayout.Label((sim.Reputation >= 65.0 ? "✓" : "○") + " Experience: build reputation to 65", _small);
+                    GUILayout.Label("Piste Map shows snow depth and grooming. Surface labels show powder, groomed, packed and ice.", _small);
+                    GUILayout.Space(3f);
+                    GUILayout.Label("FULL MOUNTAIN  ·  WORKING CAPITAL " + LoanBook.FormatMoney(sim.Cash), _label);
+                    GUILayout.Label("Explore the named network and make the opening winter profitable.", _small);
+                }
+                else
+                {
+                    GUILayout.Label("Your opening chair and two pistes are ready. Check the daily report, then invest where it identifies a bottleneck.", _wrap);
+                    GUILayout.Label((sim.SkiableRuns >= 2 ? "✓" : "○") + " Service: open lift-served terrain", _small);
+                    GUILayout.Label((sim.LastCapacity > 0.0 && sim.LastDemand <= sim.LastCapacity ? "✓" : "○") + " Flow: keep lift seats close to guest demand", _small);
+                    GUILayout.Label((sim.Runs.Count >= 3 && sim.SkiableRuns >= 3 ? "✓" : "○") + " Growth: add a trail that your lift can serve", _small);
+                    GUILayout.Label((sim.Reputation >= 65.0 ? "✓" : "○") + " Experience: build reputation to 65", _small);
+                    GUILayout.Label("Piste Map shows snow depth and auto-grooming. An unserved trail earns no guest visits.", _small);
+                    GUILayout.Space(3f);
+                    GUILayout.Label("OPENING WINTER  ·  $50K AT YEAR END", _label);
+                    GUILayout.Label(sim.CurrentChallengeGoal, _small);
+                    GUILayout.Label(sim.CurrentChallengeAdvice, _small);
+                    GUILayout.Label("Progress " + Mathf.RoundToInt((float)(sim.ChallengeProgress * 100.0)) + "%" +
+                        (sim.Last.Day > 0 ? " · today " + (sim.Last.ChallengeProgressChange >= 0.0 ? "+" : "") + Mathf.RoundToInt((float)(sim.Last.ChallengeProgressChange * 100.0)) + " pts" : ""), _small);
+                    Rect firstGoal = GUILayoutUtility.GetRect(_panel.width - 64f, 8f);
+                    DrawBar(firstGoal, (float)sim.ChallengeProgress, sim.CurrentChallengeComplete ? new Color(0.42f, 0.88f, 0.6f) : new Color(0.96f, 0.66f, 0.25f), new Color(0.16f, 0.2f, 0.26f));
+                }
             }
             GUILayout.EndVertical();
         }
@@ -856,7 +1020,7 @@ namespace AlpineResort.UI
                 if (GUILayout.Button(selected ? "◉" : "○", _smallButton, GUILayout.Width(24f), GUILayout.Height(20f)))
                     Game.SelectedRunId = run.Id;
                 GUI.contentColor = DifficultyColor(run.DifficultyLabel);
-                GUILayout.Label(run.Name + " (" + run.DifficultyLabel + ")", _label, GUILayout.MinWidth(82f), GUILayout.ExpandWidth(true));
+                GUILayout.Label(run.Name + " · " + SnowSurfaceModel.Label(run.Surface) + " (" + run.DifficultyLabel + ")", _label, GUILayout.MinWidth(82f), GUILayout.ExpandWidth(true));
                 GUI.contentColor = Color.white;
                 GUILayout.Label(Mathf.RoundToInt((float)run.LengthM) + " m", _small, GUILayout.Width(54f));
                 GUILayout.FlexibleSpace();
@@ -1570,58 +1734,196 @@ namespace AlpineResort.UI
                 }
             }
 
-            string[] branches = { "Mountain", "Guest", "Business" };
-            for (int b = 0; b < branches.Length; b++)
+            if (tech.StaffResearchOfferAvailable)
             {
                 GUILayout.BeginVertical(_card);
-                GUILayout.Label(branches[b].ToUpperInvariant(), _h2);
-                for (int i = 0; i < tech.Nodes.Count; i++)
-                {
-                    TechNode node = tech.Nodes[i];
-                    if (node.Branch != branches[b])
-                        continue;
-                    bool owned = tech.Has(node.Id);
-                    bool available = tech.PrereqsMet(node) && !owned;
-                    bool researching = tech.ResearchingId == node.Id;
+                GUILayout.Label("C-CLASS STAFF OFFER", _h2);
+                GUILayout.Label("Your C-class analyst can implement one available research immediately, with no cash or research days spent. Choose <b>FREE</b> on any available node in a tree below.", _wrap);
+                GUILayout.EndVertical();
+            }
 
-                    GUILayout.BeginVertical(_card);
-                    GUILayout.BeginHorizontal();
-                    GUI.contentColor = owned ? new Color(0.55f, 1f, 0.65f)
-                        : available ? Color.white : new Color(0.55f, 0.6f, 0.68f);
-                    GUILayout.Label(node.Name, _label);
-                    GUI.contentColor = Color.white;
-                    GUILayout.FlexibleSpace();
-                    GUILayout.Label(owned ? "OWNED" : researching ? "STUDYING" : LoanBook.FormatMoney(node.Cost) + " · " + node.Days + "d", _small);
-                    GUILayout.EndHorizontal();
-                    GUILayout.Label(node.Blurb, _wrap);
-                    if (!owned)
+            string[] branches = { "Mountain", "Guest", "Business", "Staff" };
+            _techBranch = Mathf.Clamp(_techBranch, 0, branches.Length - 1);
+            GUILayout.Label("RESEARCH TREES", _label);
+            GUILayout.BeginHorizontal();
+            for (int b = 0; b < branches.Length; b++)
+            {
+                if (GUILayout.Button(branches[b].ToUpperInvariant(), _techBranch == b ? _tabActive : _tabButton, GUILayout.Height(30f)))
+                {
+                    _techBranch = b;
+                    _scroll = Vector2.zero;
+                }
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Label(branches[_techBranch].ToUpperInvariant() + " TREE", _h2);
+            DrawTechBranchTree(sim, tech, branches[_techBranch]);
+        }
+
+        private void DrawTechBranchTree(ResortSim sim, TechTree tech, string branch)
+        {
+            List<TechNode> nodes = new List<TechNode>();
+            int minColumn = 0, maxColumn = 0, maxRow = 0;
+            for (int i = 0; i < tech.Nodes.Count; i++)
+            {
+                TechNode node = tech.Nodes[i];
+                if (node.Branch != branch)
+                    continue;
+                nodes.Add(node);
+                minColumn = Mathf.Min(minColumn, node.Column);
+                maxColumn = Mathf.Max(maxColumn, node.Column);
+                maxRow = Mathf.Max(maxRow, node.Row);
+            }
+
+            if (nodes.Count == 0)
+            {
+                GUILayout.Label("No upgrades in this tree yet.", _small);
+                return;
+            }
+
+            int columns = maxColumn - minColumn + 1;
+            int rows = maxRow + 1;
+            const float nodeHeight = 138f;
+            const float rowGap = 38f;
+            float treeHeight = rows * nodeHeight + Mathf.Max(0, rows - 1) * rowGap + 12f;
+            Rect board = GUILayoutUtility.GetRect(_panel.width - 64f, treeHeight, GUILayout.ExpandWidth(true));
+            float gap = columns > 1 ? 18f : 0f;
+            float nodeWidth = columns == 1
+                ? Mathf.Min(430f, board.width - 8f)
+                : Mathf.Min(238f, (board.width - gap * (columns - 1) - 8f) / columns);
+            float totalWidth = columns * nodeWidth + gap * (columns - 1);
+            float startX = board.x + Mathf.Max(4f, (board.width - totalWidth) * 0.5f);
+            float startY = board.y + 6f;
+
+            Dictionary<string, Rect> rects = new Dictionary<string, Rect>();
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                TechNode node = nodes[i];
+                float x = startX + (node.Column - minColumn) * (nodeWidth + gap);
+                float y = startY + node.Row * (nodeHeight + rowGap);
+                rects[node.Id] = new Rect(x, y, nodeWidth, nodeHeight);
+            }
+
+            // Draw the connectors first so the cards sit cleanly on top of the tree.
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                TechNode node = nodes[i];
+                Rect child;
+                if (!rects.TryGetValue(node.Id, out child))
+                    continue;
+                for (int r = 0; r < node.Requires.Length; r++)
+                {
+                    TechNode parent = tech.Find(node.Requires[r]);
+                    Rect parentRect;
+                    if (parent == null || parent.Branch != branch || !rects.TryGetValue(parent.Id, out parentRect))
+                        continue;
+                    DrawTechConnector(parentRect, child, tech.Has(parent.Id));
+                }
+            }
+
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                Rect rect;
+                if (rects.TryGetValue(nodes[i].Id, out rect))
+                    DrawTechNode(sim, tech, nodes[i], rect);
+            }
+        }
+
+        private void DrawTechConnector(Rect parent, Rect child, bool parentOwned)
+        {
+            float middleY = (parent.yMax + child.y) * 0.5f;
+            float parentX = parent.center.x;
+            float childX = child.center.x;
+            Color line = parentOwned
+                ? new Color(0.38f, 0.86f, 0.72f, 0.8f)
+                : new Color(0.3f, 0.37f, 0.46f, 0.7f);
+            GUI.color = line;
+            GUI.DrawTexture(new Rect(parentX - 1f, parent.yMax, 2f, Mathf.Max(0f, middleY - parent.yMax)), Texture2D.whiteTexture);
+            if (Mathf.Abs(childX - parentX) > 0.5f)
+            {
+                GUI.DrawTexture(new Rect(Mathf.Min(parentX, childX), middleY - 1f, Mathf.Abs(childX - parentX), 2f), Texture2D.whiteTexture);
+            }
+            GUI.DrawTexture(new Rect(childX - 1f, middleY, 2f, Mathf.Max(0f, child.y - middleY)), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+        }
+
+        private void DrawTechNode(ResortSim sim, TechTree tech, TechNode node, Rect rect)
+        {
+            bool owned = tech.Has(node.Id);
+            bool available = tech.PrereqsMet(node) && !owned;
+            bool researching = tech.ResearchingId == node.Id;
+            bool offerAvailable = tech.StaffResearchOfferAvailable;
+            Color stateColor = owned ? new Color(0.55f, 1f, 0.65f)
+                : researching ? new Color(1f, 0.73f, 0.32f)
+                : available ? new Color(0.38f, 0.86f, 0.72f)
+                : new Color(0.46f, 0.53f, 0.62f);
+
+            GUI.Box(rect, GUIContent.none, _card);
+            GUI.Label(rect, new GUIContent("", node.Blurb), GUIStyle.none);
+            GUI.color = stateColor;
+            GUI.DrawTexture(new Rect(rect.x + 1f, rect.y + 12f, 3f, rect.height - 24f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            GUI.Label(new Rect(rect.x + 12f, rect.y + 6f, rect.width - 24f, 30f), node.Name, _techNodeTitle);
+            GUI.contentColor = stateColor;
+            string status = owned ? "OWNED" : researching ? "STUDYING · " + tech.DaysRemaining + "D" : available ? "AVAILABLE" : "LOCKED";
+            GUI.Label(new Rect(rect.x + 12f, rect.y + 37f, rect.width - 24f, 14f), status, _metricLabel);
+            GUI.contentColor = Color.white;
+            GUI.Label(new Rect(rect.x + 12f, rect.y + 52f, rect.width - 24f, 34f), TechBlurbPreview(node.Blurb), _techNodeBlurb);
+
+            string cost = owned ? "OWNED"
+                : researching ? "RESEARCH IN PROGRESS"
+                : available ? LoanBook.FormatMoney(node.Cost) + " · " + node.Days + "d"
+                : "NEEDS " + tech.RequirementNames(node);
+            GUI.Label(new Rect(rect.x + 12f, rect.y + 90f, rect.width - 24f, 16f), cost, _small);
+
+            float buttonY = rect.yMax - 28f;
+            if (!owned && !researching && available)
+            {
+                if (offerAvailable)
+                {
+                    Rect free = new Rect(rect.xMax - 142f, buttonY, 62f, 22f);
+                    if (GUI.Button(free, new GUIContent("FREE", "C-class staff: implement this research instantly, free"), _smallButton))
                     {
-                        if (!available && !researching)
+                        string error;
+                        if (sim.TryUseStaffResearchOffer(node.Id, out error))
                         {
-                            GUILayout.Label("Needs " + tech.RequirementNames(node), _small);
-                        }
-                        else if (researching)
-                        {
-                            GUILayout.Label("Research in progress.", _small);
+                            Game.SetStatus(sim.Message, 5f);
+                            ShowDeckResearchImplemented(node.Name);
                         }
                         else
                         {
-                            GUI.enabled = !tech.IsResearching;
-                            if (GUILayout.Button("Start research", _smallButton, GUILayout.Height(22f)))
-                            {
-                                string error;
-                                if (!sim.TryStartResearch(node.Id, out error))
-                                    Game.SetStatus(error, 5f);
-                                else
-                                    Game.SetStatus(sim.Message, 5f);
-                            }
-                            GUI.enabled = true;
+                            Game.SetStatus(error, 5f);
                         }
                     }
-                    GUILayout.EndVertical();
                 }
-                GUILayout.EndVertical();
+
+                Rect start = new Rect(rect.xMax - 72f, buttonY, 68f, 22f);
+                GUI.enabled = !tech.IsResearching;
+                if (GUI.Button(start, "START", _smallButton))
+                {
+                    string error;
+                    if (!sim.TryStartResearch(node.Id, out error))
+                        Game.SetStatus(error, 5f);
+                    else
+                        Game.SetStatus(sim.Message, 5f);
+                }
+                GUI.enabled = true;
             }
+            else if (researching)
+            {
+                GUI.Label(new Rect(rect.x + 12f, buttonY, rect.width - 24f, 22f), "Research in progress.", _small);
+            }
+        }
+
+        private static string TechBlurbPreview(string text)
+        {
+            const int maxLength = 54;
+            if (string.IsNullOrEmpty(text) || text.Length <= maxLength)
+                return text;
+            int cut = text.LastIndexOf(' ', maxLength);
+            if (cut < 20)
+                cut = maxLength;
+            return text.Substring(0, cut).TrimEnd() + "…";
         }
 
         private void DrawPresentationTab()
@@ -1631,14 +1933,14 @@ namespace AlpineResort.UI
 
             GUILayout.BeginVertical(_card);
             GUILayout.Label("RENDER QUALITY", _h2);
-            GUILayout.Label("Higher shadow detail uses more GPU time. Choose a preset that keeps camera movement smooth.", _small);
+            GUILayout.Label("High and Ultra raise shadows and anti-aliasing. They can lag on older or integrated GPUs; the warning page explains the trade-off.", _wrap);
             GUILayout.BeginHorizontal();
             string[] presetNames = { "PERFORMANCE", "HIGH", "ULTRA" };
             for (int i = 0; i < presetNames.Length; i++)
             {
-                GUIStyle presetStyle = Game.GraphicsPreset == i ? _tabActive : _button;
+                GUIStyle presetStyle = Game.GraphicsPreset == i ? _tabActive : _smallButton;
                 if (GUILayout.Button(presetNames[i], presetStyle, GUILayout.Height(34f)))
-                    Game.SetGraphicsPreset(i);
+                    RequestDeckGraphicsPreset(i);
             }
             GUILayout.EndHorizontal();
             string[] presetDetail =
@@ -1647,7 +1949,10 @@ namespace AlpineResort.UI
                 "Balanced mountain shadows · 2,048 shadow map · 4 cascades · 4× MSAA",
                 "Long-range shadows · 4,096 shadow map · 4 cascades · 4× MSAA"
             };
-            GUILayout.Label(presetDetail[Mathf.Clamp(Game.GraphicsPreset, 0, 2)], _small);
+            GUILayout.Label(presetDetail[Mathf.Clamp(Game.GraphicsPreset, 0, 2)], _wrap);
+            GUILayout.Label("<color=#ffb45e>High detail can cause lag on some machines.</color> The warning page lists what changes and the quickest safe fallback.", _wrap);
+            if (GUILayout.Button("OPEN PERFORMANCE WARNING", _smallButton, GUILayout.Height(28f)))
+                OpenDeckPerformanceWarning(Mathf.Max(1, Game.GraphicsPreset));
             GUILayout.EndVertical();
 
             GUILayout.BeginVertical(_card);
@@ -1853,15 +2158,30 @@ namespace AlpineResort.UI
             GUI.Label(new Rect(panel.x + 12f, panel.y + 108f, panel.width - 24f, 19f),
                 "LIFTS  " + runningLifts + " / " + sim.Lifts.Count + " RUNNING", _small);
 
-            Rect snow = new Rect(panel.x + 12f, panel.y + 135f, panel.width - 24f, 9f);
+            int powder = 0, groomed = 0, packed = 0, ice = 0;
+            for (int i = 0; i < sim.Runs.Count; i++)
+            {
+                if (!sim.Runs[i].IsOpen) continue;
+                switch (sim.Runs[i].Surface)
+                {
+                    case SnowSurface.Powder: powder++; break;
+                    case SnowSurface.Groomed: groomed++; break;
+                    case SnowSurface.Ice: ice++; break;
+                    default: packed++; break;
+                }
+            }
+            GUI.Label(new Rect(panel.x + 12f, panel.y + 124f, panel.width - 24f, 19f),
+                "PWD " + powder + "  ·  GRM " + groomed + "  ·  PCK " + packed + "  ·  ICE " + ice, _small);
+
+            Rect snow = new Rect(panel.x + 12f, panel.y + 148f, panel.width - 24f, 9f);
             DrawBar(snow, (float)sim.AverageSnowQuality / 100f, QualityColor(sim.AverageSnowQuality), new Color(0.12f, 0.18f, 0.23f));
-            GUI.Label(new Rect(panel.x + 12f, panel.y + 147f, panel.width - 24f, 18f),
+            GUI.Label(new Rect(panel.x + 12f, panel.y + 160f, panel.width - 24f, 18f),
                 "SURFACE QUALITY  " + Mathf.RoundToInt((float)sim.AverageSnowQuality) + "%", _metricLabel);
-            Rect depth = new Rect(panel.x + 12f, panel.y + 175f, panel.width - 24f, 9f);
+            Rect depth = new Rect(panel.x + 12f, panel.y + 186f, panel.width - 24f, 9f);
             DrawBar(depth, Mathf.Clamp01((float)(sim.SnowpackCm / 320.0)),
                 sim.SnowpackCm < ResortSim.SeasonCloseSnowpackCm * 2.0 ? new Color(1f, 0.52f, 0.32f) : new Color(0.58f, 0.84f, 1f),
                 new Color(0.12f, 0.18f, 0.23f));
-            GUI.Label(new Rect(panel.x + 12f, panel.y + 187f, panel.width - 24f, 20f),
+            GUI.Label(new Rect(panel.x + 12f, panel.y + 198f, panel.width - 24f, 20f),
                 "BASE DEPTH  " + Mathf.RoundToInt((float)sim.SnowpackCm) + " cm  ·  CLOSE <25", _metricLabel);
         }
 

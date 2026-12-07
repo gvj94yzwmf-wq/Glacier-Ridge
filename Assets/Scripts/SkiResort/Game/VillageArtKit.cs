@@ -411,7 +411,10 @@ namespace AlpineResort.Game
 
         private static Vector3 OnSnow(float x, float z)
         {
-            return new Vector3(x, AlpineTerrain.SampleHeight(x, z), z);
+            // The artwork was authored around the original synthetic base at z~180.
+            // Shift it south onto Whistler Village's real bench (z~270) for the DEM.
+            float worldZ = z + (AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb ? 86f : 0f);
+            return new Vector3(x, AlpineTerrain.SampleHeight(x, worldZ), worldZ);
         }
 
         private static Material Lit(Color color, float smoothness, float metallic = 0f)

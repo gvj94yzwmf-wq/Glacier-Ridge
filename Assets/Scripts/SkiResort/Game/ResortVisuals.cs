@@ -13,6 +13,7 @@ namespace AlpineResort.Game
         public MeshRenderer Posts;
         public MeshRenderer Edges;
         public float Width;
+        public float MinX, MaxX, MinZ, MaxZ;
     }
 
     public sealed class LiftVisual
@@ -32,6 +33,10 @@ namespace AlpineResort.Game
         public float DisplaySpacingM = 18f;
         public bool IsSurfaceTow;
         public bool IsGondola;
+        public Transform StatusBeacon;
+        public Renderer StatusBeaconRenderer;
+        public Transform Windsock;
+        public float WindsockYaw;
     }
 
     internal sealed class SnowCannonVisual
@@ -39,6 +44,9 @@ namespace AlpineResort.Game
         public SnowCannon Cannon;
         public ParticleSystem Spray;
         public Transform SnowPile;
+        public Transform StatusBeacon;
+        public Renderer StatusBeaconRenderer;
+        public Transform Hydrant;
     }
 
     internal sealed class SnowcatVisual
@@ -84,10 +92,17 @@ namespace AlpineResort.Game
         private readonly List<SkierAgent> _agents = new List<SkierAgent>();
         private readonly Stack<GameObject> _skierPool = new Stack<GameObject>();
         private readonly List<RunVisual> _usableRunScratch = new List<RunVisual>(32);
+        private readonly List<RunVisual> _groomerRunScratch = new List<RunVisual>(32);
         private readonly List<List<Vector3>> _paths = new List<List<Vector3>>();
         private readonly System.Random _random = new System.Random(2027);
+        private MaterialPropertyBlock _beaconBlock;
+        private MaterialPropertyBlock _runBlock;
+        private Material _beaconMaterial;
 
         private Material _ribbonMaterial;
+        private Material _ribbonPowder;
+        private Material _ribbonPacked;
+        private Material _ribbonIce;
         private Material _postGreen;
         private Material _postBlue;
         private Material _postBlack;
@@ -149,10 +164,22 @@ namespace AlpineResort.Game
             // Groomed snow reads cooler and slightly deeper than untouched powder, which is what makes pistes legible from above.
             Texture2D corduroy = MeshKit.StripeTexture("Corduroy", new Color(0.7f, 0.79f, 0.93f), new Color(0.86f, 0.92f, 1f), 64, 14, 5);
             _ribbonMaterial = MeshKit.Textured(corduroy, Color.white, 0.55f, new Vector2(3f, 3f));
+            Texture2D powder = MeshKit.NoiseTexture("Windblown powder", new Color(0.86f, 0.91f, 0.98f),
+                new Color(1f, 1f, 1f), 128, 7.5f, 31, 0.55f);
+            _ribbonPowder = MeshKit.Textured(powder, Color.white, 0.9f, new Vector2(1.4f, 1.4f));
+            Texture2D packed = MeshKit.NoiseTexture("Packed chalk", new Color(0.7f, 0.77f, 0.86f),
+                new Color(0.9f, 0.94f, 1f), 128, 19f, 17, 0.7f);
+            _ribbonPacked = MeshKit.Textured(packed, Color.white, 0.42f, new Vector2(2.6f, 2.6f));
+            Texture2D ice = MeshKit.NoiseTexture("Wind-scoured ice", new Color(0.44f, 0.56f, 0.7f),
+                new Color(0.78f, 0.86f, 0.95f), 128, 11f, 53, 0.9f);
+            _ribbonIce = MeshKit.Textured(ice, Color.white, 0.82f, new Vector2(1.8f, 1.8f));
             _postGreen = MeshKit.Unlit(new Color(0.18f, 0.75f, 0.33f));
             _postBlue = MeshKit.Unlit(new Color(0.2f, 0.45f, 0.95f));
             _postBlack = MeshKit.Unlit(new Color(0.09f, 0.09f, 0.11f));
             _postDouble = MeshKit.Unlit(new Color(0.55f, 0.1f, 0.12f));
+            _beaconBlock = new MaterialPropertyBlock();
+            _runBlock = new MaterialPropertyBlock();
+            _beaconMaterial = MeshKit.Lit(Color.white, 0.3f);
             _towerMaterial = MeshKit.Lit(new Color(0.42f, 0.45f, 0.5f), 0.45f, 0.55f);
             _steelDarkMaterial = MeshKit.Lit(new Color(0.24f, 0.26f, 0.29f), 0.55f, 0.65f);
             _chairMaterial = MeshKit.Lit(new Color(0.82f, 0.17f, 0.2f), 0.35f, 0.15f);
@@ -212,17 +239,21 @@ namespace AlpineResort.Game
 
         public static void MeasurePath(List<Vector3> path, out float length, out float vertical, out float steepness)
         {
-            float worldToMeters = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
-                ? AlpineTerrain.StrattonWorldToMeters : 1f;
+            float horizontalScale = AlpineTerrain.HorizontalWorldToMeters;
+            float verticalScale = AlpineTerrain.VerticalWorldToMeters;
             length = 0f;
             for (int i = 1; i < path.Count; i++)
-                length += Vector3.Distance(path[i - 1], path[i]);
+            {
+                Vector3 step = path[i] - path[i - 1];
+                float run = new Vector2(step.x, step.z).magnitude * horizontalScale;
+                float rise = step.y * verticalScale;
+                length += Mathf.Sqrt(run * run + rise * rise);
+            }
             // Endpoints can be given in either order (lift tools are placed base-first), so drop is absolute.
-            length *= worldToMeters;
-            vertical = Mathf.Abs(path[0].y - path[path.Count - 1].y) * worldToMeters;
+            vertical = Mathf.Abs(path[0].y - path[path.Count - 1].y) * verticalScale;
             Vector3 flat = path[path.Count - 1] - path[0];
             flat.y = 0f;
-            float flatMeters = flat.magnitude * worldToMeters;
+            float flatMeters = new Vector2(flat.x, flat.z).magnitude * horizontalScale;
             steepness = flatMeters < 0.5f ? 0f : Mathf.Atan2(vertical, flatMeters) * Mathf.Rad2Deg;
         }
 
@@ -243,14 +274,14 @@ namespace AlpineResort.Game
 
         public static void MeasureLiftLine(Vector3 basePoint, Vector3 topPoint, out float length, out float rise, out float steepness)
         {
-            float worldToMeters = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
-                ? AlpineTerrain.StrattonWorldToMeters : 1f;
+            float horizontalScale = AlpineTerrain.HorizontalWorldToMeters;
+            float verticalScale = AlpineTerrain.VerticalWorldToMeters;
             basePoint.y = AlpineTerrain.SampleHeight(basePoint.x, basePoint.z);
             topPoint.y = AlpineTerrain.SampleHeight(topPoint.x, topPoint.z);
             Vector3 delta = topPoint - basePoint;
-            length = delta.magnitude * worldToMeters;
-            rise = delta.y * worldToMeters;
-            float horizontal = new Vector2(delta.x, delta.z).magnitude * worldToMeters;
+            rise = delta.y * verticalScale;
+            float horizontal = new Vector2(delta.x, delta.z).magnitude * horizontalScale;
+            length = Mathf.Sqrt(horizontal * horizontal + rise * rise);
             steepness = horizontal < 0.5f ? 0f : Mathf.Atan2(rise, horizontal) * Mathf.Rad2Deg;
         }
 
@@ -266,18 +297,33 @@ namespace AlpineResort.Game
 
         public void AddRun(Run run)
         {
+            AddRun(run, null);
+        }
+
+        /// <summary>Adds a run; a real-coordinate path can be supplied by the network seed.</summary>
+        public void AddRun(Run run, List<Vector3> suppliedPath)
+        {
             if (_runs.ContainsKey(run.Id))
                 return;
             // Dense sampling keeps the ribbon hugging the slope instead of chording through it.
-            List<Vector3> path = BuildPath(
+            List<Vector3> path = suppliedPath ?? BuildPath(
                 new Vector3(run.TopX, 0f, run.TopZ),
                 new Vector3(run.BottomX, 0f, run.BottomZ), 90);
             RunVisual visual = new RunVisual
             {
                 Run = run,
                 Path = path,
-                Width = Mathf.Lerp(13f, 8f, (float)run.Difficulty)
+                Width = Mathf.Lerp(13f, 8f, (float)run.Difficulty),
+                MinX = float.MaxValue, MaxX = float.MinValue,
+                MinZ = float.MaxValue, MaxZ = float.MinValue
             };
+            for (int i = 0; i < path.Count; i++)
+            {
+                visual.MinX = Mathf.Min(visual.MinX, path[i].x);
+                visual.MaxX = Mathf.Max(visual.MaxX, path[i].x);
+                visual.MinZ = Mathf.Min(visual.MinZ, path[i].z);
+                visual.MaxZ = Mathf.Max(visual.MaxZ, path[i].z);
+            }
             visual.Root = new GameObject("Run " + run.Name);
             visual.Root.transform.SetParent(_runRoot, false);
 
@@ -324,6 +370,7 @@ namespace AlpineResort.Game
                 BuildCable(visual, basePosition, topPosition);
                 BuildTowers(visual, basePosition, topPosition);
                 BuildStations(visual, basePosition, topPosition);
+                BuildLiftStatus(visual, basePosition, topPosition);
 
                 Mesh carrierMesh = CarrierMeshFor(lift.Kind);
                 Material carrierMaterial = CarrierMaterialFor(lift.Kind);
@@ -469,7 +516,26 @@ namespace AlpineResort.Game
             Renderer pileRenderer = pile.GetComponent<Renderer>();
             pileRenderer.sharedMaterial = MeshKit.Lit(new Color(0.95f, 0.975f, 1f), 0.08f);
             pile.SetActive(cannon.SnowStockCm > 0.0);
-            _snowCannons[cannon.Id] = new SnowCannonVisual { Cannon = cannon, Spray = particles, SnowPile = pile.transform };
+
+            // A hydrant and status lamp make each gun read as connected plant, not a
+            // floating prop. The lamp turns green while the gun is actually making snow.
+            MeshBuilder hydrant = new MeshBuilder();
+            hydrant.AddCylinder(new Vector3(0f, 0.1f, -1.7f), 0.22f, 1.2f, 10);
+            hydrant.AddBox(new Vector3(0f, 1.32f, -1.7f), new Vector3(0.55f, 0.18f, 0.55f));
+            MeshKit.Create("Snowmaking hydrant", hydrant.ToMesh("Snowmaking hydrant"),
+                MeshKit.Lit(new Color(0.72f, 0.2f, 0.12f), 0.3f, 0.2f), root.transform);
+            GameObject beacon = MeshKit.Create("Gun status lamp", BuildStatusLampMesh(),
+                _beaconMaterial, root.transform);
+            beacon.transform.localPosition = new Vector3(0.72f, 2.15f, -0.62f);
+            _snowCannons[cannon.Id] = new SnowCannonVisual
+            {
+                Cannon = cannon,
+                Spray = particles,
+                SnowPile = pile.transform,
+                StatusBeacon = beacon.transform,
+                StatusBeaconRenderer = beacon.GetComponent<Renderer>(),
+                Hydrant = root.transform
+            };
         }
 
         public void SetSnowCoverageOverlay(bool visible, ResortSim sim)
@@ -675,6 +741,47 @@ namespace AlpineResort.Game
                 builder.AddCylinder(start, radius, direction.magnitude, sides, orientation);
         }
 
+        private void BuildLiftStatus(LiftVisual visual, Vector3 basePosition, Vector3 topPosition)
+        {
+            Vector3 direction = topPosition - basePosition;
+            direction.y = 0f;
+            if (direction.sqrMagnitude < 0.001f)
+                direction = Vector3.forward;
+            direction.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, direction);
+            Vector3 position = basePosition - direction * 5.5f + right * 5.2f;
+            GameObject root = new GameObject("Lift status station");
+            root.transform.SetParent(visual.Root.transform, false);
+            root.transform.position = position;
+            root.transform.rotation = Quaternion.LookRotation(direction, Vector3.up);
+
+            MeshBuilder pole = new MeshBuilder();
+            pole.AddCylinder(Vector3.zero, 0.12f, 5.2f, 8);
+            MeshKit.Create("Status mast", pole.ToMesh("Lift status mast"),
+                MeshKit.Lit(new Color(0.55f, 0.6f, 0.64f), 0.35f), root.transform);
+            GameObject beacon = MeshKit.Create("Lift status beacon", BuildStatusLampMesh(),
+                _beaconMaterial, root.transform);
+            beacon.transform.localPosition = new Vector3(0f, 5.3f, 0f);
+            visual.StatusBeacon = beacon.transform;
+            visual.StatusBeaconRenderer = beacon.GetComponent<Renderer>();
+
+            MeshBuilder sock = new MeshBuilder();
+            sock.AddCone(Vector3.zero, 0.38f, 1.7f, 10, Quaternion.Euler(0f, 0f, -90f));
+            GameObject windsock = MeshKit.Create("Windsock", sock.ToMesh("Lift windsock"),
+                MeshKit.Lit(new Color(0.95f, 0.5f, 0.1f), 0.2f), root.transform);
+            windsock.transform.localPosition = new Vector3(0f, 4.55f, 0f);
+            visual.Windsock = windsock.transform;
+            visual.WindsockYaw = (visual.Lift.Id * 37f) % 360f;
+        }
+
+        private static Mesh BuildStatusLampMesh()
+        {
+            MeshBuilder lamp = new MeshBuilder();
+            lamp.AddCylinder(new Vector3(0f, -0.18f, 0f), 0.3f, 0.42f, 10);
+            lamp.AddCylinder(new Vector3(0f, 0.18f, 0f), 0.2f, 0.12f, 10);
+            return lamp.ToMesh("Status lamp");
+        }
+
         public void RemoveRunVisual(int runId)
         {
             RunVisual visual;
@@ -709,10 +816,13 @@ namespace AlpineResort.Game
 
         private Mesh BuildRibbon(List<Vector3> path, float width)
         {
+            // A two-vertex-wide strip chords across bumps and can dip below the slope.
+            // Sampling across the piste as well as along it keeps every vertex on the
+            // mountain surface, which is what stops trails cutting into the terrain.
+            const int across = 6;
             MeshBuilder builder = new MeshBuilder();
             float half = width * 0.5f;
-            List<Vector3> left = new List<Vector3>();
-            List<Vector3> right = new List<Vector3>();
+            Vector3[,] grid = new Vector3[path.Count, across + 1];
             for (int i = 0; i < path.Count; i++)
             {
                 Vector3 forward = i < path.Count - 1 ? path[i + 1] - path[i] : path[i] - path[i - 1];
@@ -720,24 +830,31 @@ namespace AlpineResort.Game
                 if (forward.sqrMagnitude < 0.0001f)
                     forward = Vector3.forward;
                 forward.Normalize();
-                Vector3 rightVector = Vector3.Cross(Vector3.up, forward) * half;
-                Vector3 l = path[i] - rightVector;
-                Vector3 r = path[i] + rightVector;
-                l.y = AlpineTerrain.SampleHeight(l.x, l.z) + 0.035f;
-                r.y = AlpineTerrain.SampleHeight(r.x, r.z) + 0.035f;
-                left.Add(l);
-                right.Add(r);
+                Vector3 right = Vector3.Cross(Vector3.up, forward);
+                for (int j = 0; j <= across; j++)
+                {
+                    float lateral = -half + width * j / across;
+                    Vector3 point = path[i] + right * lateral;
+                    point.y = AlpineTerrain.SampleHeight(point.x, point.z) + 0.055f;
+                    grid[i, j] = point;
+                }
             }
 
-            for (int i = 0; i < left.Count - 1; i++)
+            for (int i = 0; i < path.Count - 1; i++)
             {
-                Vector3 a = left[i];
-                Vector3 b = right[i];
-                Vector3 c = right[i + 1];
-                Vector3 d = left[i + 1];
-                float v0 = i * 0.5f;
-                builder.AddTriangle(a, c, b, Vector3.up, new Vector2(0f, v0), new Vector2(1f, v0 + 0.5f), new Vector2(0f, v0 + 0.5f));
-                builder.AddTriangle(a, d, c, Vector3.up, new Vector2(0f, v0), new Vector2(1f, v0), new Vector2(1f, v0 + 0.5f));
+                for (int j = 0; j < across; j++)
+                {
+                    Vector3 a = grid[i, j];
+                    Vector3 b = grid[i, j + 1];
+                    Vector3 c = grid[i + 1, j + 1];
+                    Vector3 d = grid[i + 1, j];
+                    Vector2 ua = new Vector2(j / (float)across, i * 0.5f);
+                    Vector2 ub = new Vector2((j + 1) / (float)across, i * 0.5f);
+                    Vector2 uc = new Vector2((j + 1) / (float)across, (i + 1) * 0.5f);
+                    Vector2 ud = new Vector2(j / (float)across, (i + 1) * 0.5f);
+                    builder.AddTriangle(a, d, b, Vector3.up, ua, ud, ub);
+                    builder.AddTriangle(b, d, c, Vector3.up, ub, ud, uc);
+                }
             }
             return builder.ToMesh("Run ribbon");
         }
@@ -748,35 +865,43 @@ namespace AlpineResort.Game
             MeshBuilder builder = new MeshBuilder();
             float inner = width * 0.5f;
             float outer = width * 0.5f + 1.8f;
+            // Subdivide each path segment so the narrow edge band follows convex
+            // rolls instead of chording straight through them.
+            const int along = 3;
             for (int i = 0; i < path.Count - 1; i++)
             {
-                Vector3 a = path[i];
-                Vector3 b = path[i + 1];
-                Vector3 fa = b - a;
+                Vector3 segmentStart = path[i];
+                Vector3 segmentEnd = path[i + 1];
+                Vector3 fa = segmentEnd - segmentStart;
                 fa.y = 0f;
                 if (fa.sqrMagnitude < 0.0001f)
                     continue;
                 fa.Normalize();
-                Vector3 forward = fa;
-                Vector3 right = Vector3.Cross(Vector3.up, forward);
-                Vector3 aLeftInner = a - right * inner;
-                Vector3 aLeftOuter = a - right * outer;
-                Vector3 bLeftInner = b - right * inner;
-                Vector3 bLeftOuter = b - right * outer;
-                aLeftInner.y = AlpineTerrain.SampleHeight(aLeftInner.x, aLeftInner.z) + 0.045f;
-                aLeftOuter.y = AlpineTerrain.SampleHeight(aLeftOuter.x, aLeftOuter.z) + 0.045f;
-                bLeftInner.y = AlpineTerrain.SampleHeight(bLeftInner.x, bLeftInner.z) + 0.045f;
-                bLeftOuter.y = AlpineTerrain.SampleHeight(bLeftOuter.x, bLeftOuter.z) + 0.045f;
-                builder.AddQuad(aLeftOuter, aLeftInner, bLeftInner, bLeftOuter, Vector3.up, new Vector2(1f, 1f));
-                Vector3 aRightInner = a + right * inner;
-                Vector3 aRightOuter = a + right * outer;
-                Vector3 bRightInner = b + right * inner;
-                Vector3 bRightOuter = b + right * outer;
-                aRightInner.y = AlpineTerrain.SampleHeight(aRightInner.x, aRightInner.z) + 0.045f;
-                aRightOuter.y = AlpineTerrain.SampleHeight(aRightOuter.x, aRightOuter.z) + 0.045f;
-                bRightInner.y = AlpineTerrain.SampleHeight(bRightInner.x, bRightInner.z) + 0.045f;
-                bRightOuter.y = AlpineTerrain.SampleHeight(bRightOuter.x, bRightOuter.z) + 0.045f;
-                builder.AddQuad(aRightInner, aRightOuter, bRightOuter, bRightInner, Vector3.up, new Vector2(1f, 1f));
+                Vector3 right = Vector3.Cross(Vector3.up, fa);
+
+                for (int side = 0; side < 2; side++)
+                {
+                    float sign = side == 0 ? -1f : 1f;
+                    for (int step = 0; step < along; step++)
+                    {
+                        float t0 = step / (float)along;
+                        float t1 = (step + 1) / (float)along;
+                        Vector3 a = Vector3.Lerp(segmentStart, segmentEnd, t0);
+                        Vector3 b = Vector3.Lerp(segmentStart, segmentEnd, t1);
+                        Vector3 aInner = a + right * inner * sign;
+                        Vector3 aOuter = a + right * outer * sign;
+                        Vector3 bInner = b + right * inner * sign;
+                        Vector3 bOuter = b + right * outer * sign;
+                        aInner.y = AlpineTerrain.SampleHeight(aInner.x, aInner.z) + 0.045f;
+                        aOuter.y = AlpineTerrain.SampleHeight(aOuter.x, aOuter.z) + 0.045f;
+                        bInner.y = AlpineTerrain.SampleHeight(bInner.x, bInner.z) + 0.045f;
+                        bOuter.y = AlpineTerrain.SampleHeight(bOuter.x, bOuter.z) + 0.045f;
+                        if (side == 0)
+                            builder.AddQuad(aOuter, aInner, bInner, bOuter, Vector3.up, new Vector2(1f, 1f));
+                        else
+                            builder.AddQuad(aInner, aOuter, bOuter, bInner, Vector3.up, new Vector2(1f, 1f));
+                    }
+                }
             }
             return builder.ToMesh("Piste edges");
         }
@@ -814,7 +939,8 @@ namespace AlpineResort.Game
             visual.TowerFeet.Clear();
             visual.TowerHeights.Clear();
             Lift lift = visual.Lift;
-            float baseClearance = lift.Kind == LiftKind.Drag ? 4.8f : lift.Kind == LiftKind.Gondola ? 7.4f : 6.2f;
+            float clearanceM = lift.Kind == LiftKind.Drag ? 4.8f : lift.Kind == LiftKind.Gondola ? 7.4f : 6.2f;
+            float baseClearance = clearanceM / AlpineTerrain.VerticalWorldToMeters;
             visual.BaseNodeHeight = baseClearance;
             visual.TopNodeHeight = baseClearance;
 
@@ -828,7 +954,8 @@ namespace AlpineResort.Game
                     Vector3 point = Vector3.Lerp(basePosition, topPosition, t);
                     point.y = AlpineTerrain.SampleHeight(point.x, point.z);
                     visual.TowerFeet.Add(point);
-                    float height = Mathf.Clamp((float)plan[i].HeightM * 0.9f + 0.6f, 4.8f, 10.5f);
+                    float towerHeightWorld = (float)plan[i].HeightM / AlpineTerrain.VerticalWorldToMeters;
+                    float height = Mathf.Clamp(towerHeightWorld * 0.9f + 0.6f, 3.2f, 10.5f);
                     visual.TowerHeights.Add(height);
                 }
                 return;
@@ -1240,17 +1367,14 @@ namespace AlpineResort.Game
 
         // ---- Per-frame updates -----------------------------------------------
 
-        public void SyncResort(ResortSim sim, bool rebuildForest)
+        public void SyncResort(ResortSim sim, bool rebuildForest,
+            System.Collections.Generic.IReadOnlyList<List<Vector3>> changedPaths = null)
         {
-            bool addedRun = false;
             for (int i = 0; i < sim.Runs.Count; i++)
             {
                 Run run = sim.Runs[i];
                 if (!_runs.ContainsKey(run.Id))
-                {
                     AddRun(run);
-                    addedRun = true;
-                }
                 UpdateRunAppearance(_runs[run.Id]);
             }
 
@@ -1264,8 +1388,10 @@ namespace AlpineResort.Game
                     visual.Root.SetActive(true);
             }
 
-            if (addedRun && rebuildForest && _terrain != null)
-                _terrain.ScatterTrees(_paths);
+            // Rebuild when requested even if the caller already added its run;
+            // the normal build tool adds the visual first, then calls this method.
+            if (rebuildForest && _terrain != null)
+                _terrain.ScatterTrees(_paths, changedPaths);
             if (_networkOverlayEnabled)
                 RebuildResortNetworkOverlay(sim);
         }
@@ -1275,24 +1401,85 @@ namespace AlpineResort.Game
             if (visual == null || visual.Ribbon == null)
                 return;
             Run run = visual.Run;
-            Color colour;
+            Color colour = SurfaceColour(run.Surface);
             if (!run.IsOpen)
                 colour = new Color(0.5f, 0.53f, 0.58f, 1f);
             else if (!run.Served)
-                colour = new Color(0.63f, 0.67f, 0.74f, 1f);
-            else if (run.SnowQuality > 75.0)
-                colour = new Color(0.84f, 0.9f, 1f, 1f);
-            else if (run.SnowQuality > 45.0)
-                colour = new Color(0.74f, 0.81f, 0.93f, 1f);
-            else
-                colour = new Color(0.62f, 0.68f, 0.78f, 1f);
+                colour = Color.Lerp(colour, new Color(0.63f, 0.67f, 0.74f, 1f), 0.55f);
             Color summerGround = new Color(0.35f, 0.31f, 0.22f, 1f);
-            colour = Color.Lerp(summerGround, colour, _snowCoverage);
+            // The season starts on a thin natural base. An open, groomed piste is still
+            // snow, not 85% summer dirt, so keep its surface colour legible while the
+            // surrounding terrain tells the seasonal story.
+            float surfaceCoverage = run.IsOpen ? Mathf.Max(_snowCoverage, 0.88f) : _snowCoverage;
+            colour = Color.Lerp(summerGround, colour, surfaceCoverage);
 
-            MaterialPropertyBlock block = new MaterialPropertyBlock();
-            block.SetColor("_BaseColor", colour);
-            block.SetColor("_Color", colour);
-            visual.Ribbon.SetPropertyBlock(block);
+            visual.Ribbon.sharedMaterial = RibbonMaterial(run.Surface);
+            _runBlock.SetColor("_BaseColor", colour);
+            _runBlock.SetColor("_Color", colour);
+            visual.Ribbon.SetPropertyBlock(_runBlock);
+        }
+
+        private Material RibbonMaterial(SnowSurface surface)
+        {
+            switch (surface)
+            {
+                case SnowSurface.Powder: return _ribbonPowder;
+                case SnowSurface.Ice: return _ribbonIce;
+                case SnowSurface.Packed: return _ribbonPacked;
+                default: return _ribbonMaterial;
+            }
+        }
+
+        private static Color SurfaceColour(SnowSurface surface)
+        {
+            switch (surface)
+            {
+                case SnowSurface.Powder: return new Color(0.97f, 0.985f, 1f, 1f);
+                case SnowSurface.Ice: return new Color(0.58f, 0.7f, 0.84f, 1f);
+                case SnowSurface.Packed: return new Color(0.76f, 0.82f, 0.91f, 1f);
+                default: return new Color(0.84f, 0.9f, 1f, 1f);
+            }
+        }
+
+        /// <summary>Nearest piste under a world position, used by skier tracks.</summary>
+        public RunVisual FindRunAt(float x, float z)
+        {
+            RunVisual best = null;
+            float bestDistance = float.MaxValue;
+            foreach (KeyValuePair<int, RunVisual> pair in _runs)
+            {
+                RunVisual visual = pair.Value;
+                if (visual.Path == null)
+                    continue;
+                float limit = visual.Width * 0.5f + 4f;
+                // Cheap broadphase before walking every sampled segment.
+                if (x < visual.MinX - limit || x > visual.MaxX + limit ||
+                    z < visual.MinZ - limit || z > visual.MaxZ + limit)
+                    continue;
+                for (int i = 0; i < visual.Path.Count - 1; i++)
+                {
+                    Vector3 a = visual.Path[i];
+                    Vector3 b = visual.Path[i + 1];
+                    Vector2 p = new Vector2(x, z);
+                    Vector2 start = new Vector2(a.x, a.z);
+                    Vector2 end = new Vector2(b.x, b.z);
+                    Vector2 segment = end - start;
+                    float t = segment.sqrMagnitude < 0.001f ? 0f : Mathf.Clamp01(Vector2.Dot(p - start, segment) / segment.sqrMagnitude);
+                    float distance = Vector2.Distance(p, start + segment * t);
+                    if (distance < limit && distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        best = visual;
+                    }
+                }
+            }
+            return best;
+        }
+
+        public SnowSurface SurfaceAt(float x, float z)
+        {
+            RunVisual run = FindRunAt(x, z);
+            return run != null ? run.Run.Surface : SnowSurface.Powder;
         }
 
         public void SetSeasonalState(float snowCoverage)
@@ -1339,7 +1526,10 @@ namespace AlpineResort.Game
                 return;
             }
 
-            List<RunVisual> routes = new List<RunVisual>(_runs.Values);
+            _groomerRunScratch.Clear();
+            foreach (KeyValuePair<int, RunVisual> pair in _runs)
+                _groomerRunScratch.Add(pair.Value);
+            List<RunVisual> routes = _groomerRunScratch;
             for (int i = 0; i < _groomers.Count; i++)
             {
                 SnowcatVisual cat = _groomers[i];
@@ -1395,11 +1585,20 @@ namespace AlpineResort.Game
                         ? visual.Cannon.Type == SnowGunType.FanGun ? 195f : 92f
                         : 0f;
                 }
+                if (visual.StatusBeaconRenderer != null)
+                {
+                    Color colour = visual.Cannon.IsOperating ? new Color(0.2f, 0.88f, 0.38f)
+                        : visual.Cannon.SnowStockCm > 0.01 ? new Color(1f, 0.76f, 0.18f)
+                        : new Color(0.7f, 0.24f, 0.16f);
+                    SetBeaconColour(visual.StatusBeaconRenderer, colour);
+                }
                 if (visual.SnowPile != null)
                 {
                     double maxStock = SnowGunSpec.Get(visual.Cannon.Type).MaxSnowStockCm;
                     float stock = Mathf.Clamp01((float)(visual.Cannon.SnowStockCm / maxStock));
-                    visual.SnowPile.gameObject.SetActive(stock > 0.01f);
+                    bool pileVisible = stock > 0.01f;
+                    if (visual.SnowPile.gameObject.activeSelf != pileVisible)
+                        visual.SnowPile.gameObject.SetActive(pileVisible);
                     float baseOffset = visual.Cannon.Type == SnowGunType.FanGun ? 10f : 8f;
                     float spread = visual.Cannon.Type == SnowGunType.FanGun ? 1.3f : 1.0f;
                     visual.SnowPile.localPosition = new Vector3(0f, 0.08f + stock * 0.5f, baseOffset + stock * 4.2f);
@@ -1421,6 +1620,19 @@ namespace AlpineResort.Game
 
                 bool moving = lift.IsOpen && !lift.WindHold;
                 float speed = (float)(lift.LineSpeedMps / Mathf.Max(1f, worldToMeters)) * 0.85f;
+                if (visual.StatusBeaconRenderer != null)
+                {
+                    Color beaconColour = !lift.IsOpen ? new Color(0.9f, 0.24f, 0.12f)
+                        : lift.WindHold ? new Color(1f, 0.52f, 0.12f)
+                        : lift.ServiceDue ? new Color(1f, 0.78f, 0.18f)
+                        : new Color(0.2f, 0.85f, 0.35f);
+                    SetBeaconColour(visual.StatusBeaconRenderer, beaconColour);
+                }
+                if (visual.Windsock != null)
+                {
+                    visual.WindsockYaw = Mathf.Repeat(visual.WindsockYaw + delta * (lift.WindHold ? 5f : 24f), 360f);
+                    visual.Windsock.localRotation = Quaternion.Euler(0f, visual.WindsockYaw, lift.WindHold ? 28f : 8f);
+                }
                 if (moving)
                     visual.ChairPhase = Mathf.Repeat(visual.ChairPhase + delta * speed / Mathf.Max(1f, visual.TotalLength), 1f);
 
@@ -1447,6 +1659,15 @@ namespace AlpineResort.Game
                         Quaternion.Euler(0f, 0f, visual.IsSurfaceTow ? 0f : sway);
                 }
             }
+        }
+
+        private void SetBeaconColour(Renderer beacon, Color colour)
+        {
+            if (beacon == null)
+                return;
+            _beaconBlock.SetColor("_BaseColor", colour);
+            _beaconBlock.SetColor("_Color", colour);
+            beacon.SetPropertyBlock(_beaconBlock);
         }
 
         public Vector3 SampleCable(LiftVisual visual, float t, float lateral)
@@ -1503,7 +1724,7 @@ namespace AlpineResort.Game
 
             RunVisual chosen = _usableRunScratch[_random.Next(_usableRunScratch.Count)];
             int style = _random.Next(6);
-            GameObject agentObject = AcquireSkierObject(style);
+            GameObject agentObject = AcquireSkierObject(style, chosen.Run.Surface);
             SkierAgent agent = new SkierAgent
             {
                 Transform = agentObject.transform,
@@ -1522,7 +1743,7 @@ namespace AlpineResort.Game
             return true;
         }
 
-        private GameObject AcquireSkierObject(int style)
+        private GameObject AcquireSkierObject(int style, SnowSurface surface)
         {
             while (_skierPool.Count > 0)
             {
@@ -1531,11 +1752,17 @@ namespace AlpineResort.Game
                     continue;
                 pooled.SetActive(true);
                 pooled.GetComponent<MeshRenderer>().sharedMaterial = _jackets[style % _jackets.Length];
+                SkiTracks pooledTracks = pooled.GetComponent<SkiTracks>();
+                if (pooledTracks != null)
+                    pooledTracks.Configure(surface);
                 return pooled;
             }
 
             GameObject created = MeshKit.Create("Skier", _skierMesh, _jackets[style % _jackets.Length], _crowdRoot);
             created.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            SkiTracks tracks = SkiTracks.Attach(created, -0.34f);
+            if (tracks != null)
+                tracks.Configure(surface);
             return created;
         }
 
@@ -1544,6 +1771,9 @@ namespace AlpineResort.Game
             if (agent == null || agent.Transform == null)
                 return;
             GameObject skier = agent.Transform.gameObject;
+            SkiTracks tracks = skier.GetComponent<SkiTracks>();
+            if (tracks != null)
+                tracks.Clear();
             skier.SetActive(false);
             skier.transform.SetParent(_crowdRoot, false);
             skier.transform.localPosition = Vector3.zero;

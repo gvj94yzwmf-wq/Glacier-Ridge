@@ -20,7 +20,8 @@ namespace AlpineResort.Game
 
         private Camera _camera;
         private Transform _body;
-        private TrailRenderer _trail;
+        private SkiTracks _tracks;
+        private float _surfaceTimer;
         private List<Vector3> _path;
         private Vector3 _position;
         private Vector3 _bottom;
@@ -38,15 +39,7 @@ namespace AlpineResort.Game
             _body.SetParent(transform, false);
             _body.gameObject.SetActive(false);
 
-            GameObject trailObject = new GameObject("Trail");
-            trailObject.transform.SetParent(_body, false);
-            _trail = trailObject.AddComponent<TrailRenderer>();
-            _trail.time = 1.6f;
-            _trail.startWidth = 0.55f;
-            _trail.endWidth = 0.05f;
-            _trail.material = MeshKit.Unlit(new Color(0.9f, 0.95f, 1f, 0.55f));
-            _trail.numCapVertices = 2;
-            _trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _tracks = SkiTracks.Attach(_body.gameObject, -0.56f);
         }
 
         private GameObject BuildBody()
@@ -91,7 +84,9 @@ namespace AlpineResort.Game
             _body.gameObject.SetActive(true);
             _body.position = _position;
             _body.rotation = Quaternion.Euler(0f, _yaw, 0f);
-            _trail.Clear();
+            if (_tracks != null)
+                _tracks.Clear();
+            ConfigureTrackSurface();
         }
 
         public void Stop()
@@ -100,8 +95,8 @@ namespace AlpineResort.Game
             Finished = false;
             if (_body != null)
                 _body.gameObject.SetActive(false);
-            if (_trail != null)
-                _trail.Clear();
+            if (_tracks != null)
+                _tracks.Clear();
         }
 
         private void Update()
@@ -116,6 +111,13 @@ namespace AlpineResort.Game
             ReadInput(delta);
             Simulate(delta);
             UpdateCamera(delta);
+
+            _surfaceTimer -= delta;
+            if (_surfaceTimer <= 0f)
+            {
+                _surfaceTimer = 0.8f;
+                ConfigureTrackSurface();
+            }
 
             if (Finished)
             {
@@ -174,7 +176,7 @@ namespace AlpineResort.Game
 
             if (jump && _grounded)
             {
-                _verticalVelocity = 6.4f / CurrentWorldToMeters;
+                _verticalVelocity = 6.4f / CurrentVerticalWorldToMeters;
                 _grounded = false;
             }
         }
@@ -185,6 +187,7 @@ namespace AlpineResort.Game
         private void Simulate(float delta)
         {
             float worldToMeters = CurrentWorldToMeters;
+            float verticalToMeters = CurrentVerticalWorldToMeters;
             Vector3 normal = AlpineTerrain.SampleNormal(_position.x, _position.z);
             float slopeDegrees = Vector3.Angle(normal, Vector3.up);
             Vector3 downhill = Vector3.ProjectOnPlane(Vector3.down, normal);
@@ -220,7 +223,7 @@ namespace AlpineResort.Game
             _position.x = Mathf.Clamp(_position.x, -half, half);
             _position.z = Mathf.Clamp(_position.z, -half, half);
 
-            float terrainHeight = AlpineTerrain.SampleHeight(_position.x, _position.z) + 0.6f / worldToMeters;
+            float terrainHeight = AlpineTerrain.SampleHeight(_position.x, _position.z) + 0.6f / verticalToMeters;
             if (_grounded)
             {
                 _position.y = Mathf.Lerp(_position.y, terrainHeight, 1f - Mathf.Exp(-25f * delta));
@@ -229,7 +232,7 @@ namespace AlpineResort.Game
             }
             else
             {
-                _verticalVelocity -= (9.81f / worldToMeters) * delta;
+                _verticalVelocity -= (9.81f / verticalToMeters) * delta;
                 _position.y += _verticalVelocity * delta;
                 if (_position.y <= terrainHeight)
                 {
@@ -247,7 +250,7 @@ namespace AlpineResort.Game
                 Quaternion.Euler(pitch, _yaw, 0f), 1f - Mathf.Exp(-14f * delta));
 
             SpeedKmh = _speed * 3.6f;
-            Vertical = Mathf.Max(0f, _startHeight - _position.y) * worldToMeters;
+            Vertical = Mathf.Max(0f, _startHeight - _position.y) * verticalToMeters;
             if (SpeedKmh > TopSpeedKmh)
                 TopSpeedKmh = SpeedKmh;
 
@@ -260,9 +263,21 @@ namespace AlpineResort.Game
             }
         }
 
+        private void ConfigureTrackSurface()
+        {
+            if (_tracks == null || ResortGame.Instance == null || ResortGame.Instance.Visuals == null)
+                return;
+            _tracks.Configure(ResortGame.Instance.Visuals.SurfaceAt(_position.x, _position.z));
+        }
+
         private static float CurrentWorldToMeters
         {
-            get { return AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? AlpineTerrain.StrattonWorldToMeters : 1f; }
+            get { return AlpineTerrain.HorizontalWorldToMeters; }
+        }
+
+        private static float CurrentVerticalWorldToMeters
+        {
+            get { return AlpineTerrain.VerticalWorldToMeters; }
         }
 
         private void Finish()

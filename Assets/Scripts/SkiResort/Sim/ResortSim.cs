@@ -7,6 +7,7 @@ namespace AlpineResort.Sim
     /// Pure-logic resort tycoon simulation. The Unity layer only supplies terrain geometry
     /// and renders whatever this object says is true.
     /// </summary>
+    // DUMMY EDIT 3 - safe to remove. Verifies the SSH push path reaches GitHub.
     public sealed class ResortSim
     {
         public const double SeasonCloseSnowpackCm = 25.0;

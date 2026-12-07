@@ -138,6 +138,69 @@ namespace AlpineResort.Game
             AddCone(baseCenter, radius, height, segments, Quaternion.identity);
         }
 
+        public Mesh ToMesh(string name, int minimumTriangleCount)
+        {
+            int detailLimit = MeshKit.DetailTriangleLimit;
+            if (detailLimit > 0)
+                EnsureMinimumTriangleCount(Mathf.Min(minimumTriangleCount, detailLimit));
+            return ToMesh(name);
+        }
+
+        private void EnsureMinimumTriangleCount(int minimumTriangleCount)
+        {
+            if (minimumTriangleCount <= 0)
+                return;
+
+            var oldTriangles = new List<int>(Triangles.Count);
+            var midpointCache = new Dictionary<long, int>(Triangles.Count);
+            var denseTriangles = new List<int>(Triangles.Count * 4);
+            bool hasColors = Colors.Count == Vertices.Count;
+
+            while (Triangles.Count / 3 < minimumTriangleCount)
+            {
+                int oldTriangleCount = Triangles.Count;
+                oldTriangles.Clear();
+                oldTriangles.AddRange(Triangles);
+                denseTriangles.Clear();
+                denseTriangles.Capacity = oldTriangleCount * 4;
+
+                for (int i = 0; i < oldTriangleCount; i += 3)
+                {
+                    int ia = oldTriangles[i];
+                    int ib = oldTriangles[i + 1];
+                    int ic = oldTriangles[i + 2];
+                    int iab = GetMidpoint(ia, ib, midpointCache, hasColors);
+                    int ibc = GetMidpoint(ib, ic, midpointCache, hasColors);
+                    int ica = GetMidpoint(ic, ia, midpointCache, hasColors);
+
+                    denseTriangles.Add(ia); denseTriangles.Add(iab); denseTriangles.Add(ica);
+                    denseTriangles.Add(iab); denseTriangles.Add(ib); denseTriangles.Add(ibc);
+                    denseTriangles.Add(ica); denseTriangles.Add(ibc); denseTriangles.Add(ic);
+                    denseTriangles.Add(iab); denseTriangles.Add(ibc); denseTriangles.Add(ica);
+                }
+
+                Triangles.Clear();
+                Triangles.AddRange(denseTriangles);
+            }
+        }
+
+        private int GetMidpoint(int indexA, int indexB, Dictionary<long, int> cache, bool hasColors)
+        {
+            int low = Mathf.Min(indexA, indexB);
+            int high = Mathf.Max(indexA, indexB);
+            long key = ((long)low << 32) | (uint)high;
+            if (cache.TryGetValue(key, out int midpointIndex))
+                return midpointIndex;
+
+            midpointIndex = Vertices.Count;
+            Vertices.Add((Vertices[indexA] + Vertices[indexB]) * 0.5f);
+            Uvs.Add((Uvs[indexA] + Uvs[indexB]) * 0.5f);
+            if (hasColors)
+                Colors.Add(Color.Lerp(Colors[indexA], Colors[indexB], 0.5f));
+            cache.Add(key, midpointIndex);
+            return midpointIndex;
+        }
+
         public Mesh ToMesh(string name)
         {
             Mesh mesh = new Mesh();
@@ -158,6 +221,19 @@ namespace AlpineResort.Game
     public static class MeshKit
     {
         private static readonly Dictionary<string, Material> MaterialCache = new Dictionary<string, Material>();
+        private static int _detailTriangleLimit;
+
+        public static int DetailTriangleLimit
+        {
+            get { return _detailTriangleLimit; }
+        }
+
+        public static void SetDetailLevel(int graphicsPreset)
+        {
+            _detailTriangleLimit = graphicsPreset <= 0 ? 18000
+                : graphicsPreset == 1 ? 36000
+                : 54000;
+        }
 
         public static Shader LitShader
         {

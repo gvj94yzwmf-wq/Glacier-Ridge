@@ -277,7 +277,38 @@ namespace AlpineResort.UI
 
             DrawToast();
             DrawSeasonEnd();
+            DrawBoardMeeting();
             DrawTooltip();
+        }
+
+        private Rect _boardMeetingRect;
+
+        /// <summary>The monthly C-class board room: four proposals, one funded per meeting.</summary>
+        private void DrawBoardMeeting()
+        {
+            if (Game == null || Game.Sim == null || !Game.Sim.BoardMeetingPending)
+                return;
+
+            float width = Mathf.Min(560f, Screen.width - 24f);
+            float height = 292f;
+            _boardMeetingRect = new Rect((Screen.width - width) * 0.5f,
+                (Screen.height - height) * 0.5f, width, height);
+            DrawRetroPanel(_boardMeetingRect, new Color(0.025f, 0.055f, 0.085f, 0.99f));
+
+            GUILayout.BeginArea(new Rect(_boardMeetingRect.x + 16f, _boardMeetingRect.y + 14f,
+                _boardMeetingRect.width - 32f, _boardMeetingRect.height - 28f));
+            GUILayout.Label("C-CLASS BOARD ROOM", _h2);
+            GUILayout.Label("Your staff have four proposals. Fund one and the room closes until next month.", _small);
+            GUILayout.Space(6f);
+            if (GUILayout.Button("Open a new groomed piste", _smallButton, GUILayout.Height(34f)))
+                Game.Sim.AcceptBoardUpgrade("new_run");
+            if (GUILayout.Button("Build a level-4 chairlift", _smallButton, GUILayout.Height(34f)))
+                Game.Sim.AcceptBoardUpgrade("new_lift");
+            if (GUILayout.Button("Install a snowmaking machine", _smallButton, GUILayout.Height(34f)))
+                Game.Sim.AcceptBoardUpgrade("snow_cannons");
+            if (GUILayout.Button("Open a guest facility", _smallButton, GUILayout.Height(34f)))
+                Game.Sim.AcceptBoardUpgrade("facility");
+            GUILayout.EndArea();
         }
 
         private void DrawTooltip()
@@ -317,6 +348,8 @@ namespace AlpineResort.UI
                 over |= _seasonCard.Contains(mouse);
             if (Game.Sim.SeasonReviewPending)
                 over |= SeasonReviewRect().Contains(mouse);
+            if (Game.Sim.BoardMeetingPending)
+                over |= _boardMeetingRect.Contains(mouse);
             if (!SkiMode && Game.Tool != BuildTool.None)
                 over |= new Rect(0f, Screen.height - 124f, Screen.width, 124f).Contains(mouse);
             return over;
@@ -357,6 +390,8 @@ namespace AlpineResort.UI
                 over |= _seasonCard.Contains(mouse);
             if (Game.Sim.SeasonReviewPending)
                 over |= SeasonReviewRect().Contains(mouse);
+            if (Game.Sim.BoardMeetingPending)
+                over |= _boardMeetingRect.Contains(mouse);
             if (!SkiMode && Game.Tool != BuildTool.None)
                 over |= new Rect(0f, Screen.height - 124f, Screen.width, 124f).Contains(mouse);
             PointerOverUi = over;

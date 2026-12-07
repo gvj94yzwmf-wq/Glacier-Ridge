@@ -190,6 +190,22 @@ namespace AlpineResort.Sim
             }
         }
 
+        /// <summary>Facilities need their matching unlock before the building can go up.</summary>
+        public bool CanBuildFacility(FacilityKind kind)
+        {
+            string requirement = FacilitySpec.Get(kind).RequiresTech;
+            return string.IsNullOrEmpty(requirement) || Has(requirement);
+        }
+
+        public string FacilityRequirementName(FacilityKind kind)
+        {
+            string requirement = FacilitySpec.Get(kind).RequiresTech;
+            if (string.IsNullOrEmpty(requirement))
+                return "";
+            TechNode node = Find(requirement);
+            return node != null ? node.Name : requirement;
+        }
+
         public bool IsResearching
         {
             get { return !string.IsNullOrEmpty(ResearchingId); }

@@ -3,6 +3,131 @@ using System.Collections.Generic;
 
 namespace AlpineResort.Sim
 {
+    public enum FacilityKind
+    {
+        Restaurant,
+        Rental,
+        Lodge,
+        TerrainPark,
+        Hotel,
+        Spa
+    }
+
+    /// <summary>Buildings bought once that earn from every guest on the mountain.</summary>
+    public sealed class FacilitySpec
+    {
+        public FacilityKind Kind;
+        public string Name;
+        public string Blurb;
+        public double Cost;
+        public double DailyUpkeep;
+        public double RevenuePerGuest;
+        public double AppealBonus;
+        public int StaffRequired;
+        public string RequiresTech;
+
+        public static FacilitySpec Get(FacilityKind kind)
+        {
+            switch (kind)
+            {
+                case FacilityKind.Restaurant:
+                    return new FacilitySpec
+                    {
+                        Kind = kind, Name = "Base Restaurant",
+                        Blurb = "Sit-down dining and a bar at the bottom of the lift.",
+                        Cost = 240000, DailyUpkeep = 900, RevenuePerGuest = 7.5,
+                        AppealBonus = 0.03, StaffRequired = 3, RequiresTech = "lodge"
+                    };
+                case FacilityKind.Rental:
+                    return new FacilitySpec
+                    {
+                        Kind = kind, Name = "Rental Shop",
+                        Blurb = "Demo fleets and boot fitting turn lookers into paying skiers.",
+                        Cost = 165000, DailyUpkeep = 600, RevenuePerGuest = 6.0,
+                        AppealBonus = 0.02, StaffRequired = 2, RequiresTech = "rental"
+                    };
+                case FacilityKind.Lodge:
+                    return new FacilitySpec
+                    {
+                        Kind = kind, Name = "Base Lodge",
+                        Blurb = "Lockers, a fireplace and a captive audience buying cocoa.",
+                        Cost = 320000, DailyUpkeep = 1200, RevenuePerGuest = 9.0,
+                        AppealBonus = 0.06, StaffRequired = 4, RequiresTech = "lodge"
+                    };
+                case FacilityKind.TerrainPark:
+                    return new FacilitySpec
+                    {
+                        Kind = kind, Name = "Terrain Park",
+                        Blurb = "Kickers, rails and a boardercross line pull in a younger crowd.",
+                        Cost = 210000, DailyUpkeep = 500, RevenuePerGuest = 4.0,
+                        AppealBonus = 0.07, StaffRequired = 2, RequiresTech = "park"
+                    };
+                case FacilityKind.Hotel:
+                    return new FacilitySpec
+                    {
+                        Kind = kind, Name = "Slope-side Hotel",
+                        Blurb = "Rooms on the snow: multi-day guests who spend on everything.",
+                        Cost = 780000, DailyUpkeep = 2600, RevenuePerGuest = 18.0,
+                        AppealBonus = 0.12, StaffRequired = 8, RequiresTech = "hotel"
+                    };
+                default:
+                    return new FacilitySpec
+                    {
+                        Kind = FacilityKind.Spa, Name = "Alpine Spa",
+                        Blurb = "A pool and spa turns a ski day into a weekend.",
+                        Cost = 540000, DailyUpkeep = 1900, RevenuePerGuest = 12.0,
+                        AppealBonus = 0.05, StaffRequired = 5, RequiresTech = "spa"
+                    };
+            }
+        }
+
+        public static readonly FacilityKind[] All =
+        {
+            FacilityKind.Restaurant, FacilityKind.Rental, FacilityKind.Lodge,
+            FacilityKind.TerrainPark, FacilityKind.Hotel, FacilityKind.Spa
+        };
+    }
+
+    public sealed class Facility
+    {
+        public int Id;
+        public FacilityKind Kind;
+        /// <summary>Which reserved base-area pad this building occupies.</summary>
+        public int Slot;
+        public int BuiltDay;
+        public int Level = 1;
+
+        public FacilitySpec Spec
+        {
+            get { return FacilitySpec.Get(Kind); }
+        }
+
+        public double RevenuePerGuest
+        {
+            get { return Spec.RevenuePerGuest * (Level >= 2 ? 1.6 : 1.0); }
+        }
+
+        public double DailyUpkeep
+        {
+            get { return Spec.DailyUpkeep * (Level >= 2 ? 1.25 : 1.0); }
+        }
+
+        public int StaffRequired
+        {
+            get { return Spec.StaffRequired + (Level >= 2 ? 2 : 0); }
+        }
+
+        public double UpgradeCost
+        {
+            get { return Spec.Cost * 0.6; }
+        }
+
+        public string LevelLabel
+        {
+            get { return Level >= 2 ? "Level 2" : "Level 1"; }
+        }
+    }
+
     [Serializable]
     public sealed class ResortSimState
     {
@@ -14,10 +139,13 @@ namespace AlpineResort.Sim
         public double RelativeHumidity, WindSpeedKph;
         public int Day, CalendarDay, SeasonsCompleted, Staff, GroomerUnits, ResearchDays;
         public bool Bankruptcy, SeasonComplete, SeasonReviewPending, SnowmakingEnabled, SeasonClosedByPlayer;
+        public bool BoardMeetingPending;
+        public int BoardMeetingMonth, BoardGroomingLevel, BoardSnowmakingLevel, BoardLiftLevel, BoardStaffLevel;
         public bool SeasonChallengeServedRun;
         public bool StaffResearchOfferUsed;
         public Run[] Runs;
         public Lift[] Lifts;
+        public Facility[] Facilities;
         public int[] PreCloseLiftIds, PreCloseRunIds;
         public bool[] PreCloseLiftOpen, PreCloseRunOpen;
         public SnowCannon[] SnowCannons;
@@ -558,6 +686,8 @@ namespace AlpineResort.Sim
         public double Capacity;
         public double TicketRevenue;
         public double AncillaryRevenue;
+        public double FacilityRevenue;
+        public double FacilityCost;
         public double StaffCost;
         public double LiftCost;
         public double GroomingCost;

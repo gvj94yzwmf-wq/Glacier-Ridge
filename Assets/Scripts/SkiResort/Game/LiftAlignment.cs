@@ -34,6 +34,7 @@ namespace AlpineResort.Game
     /// clearance are checked against the real terrain instead of a straight interpolation.
     /// The survey is shared by the construction preview, the inspector and the 3D tower builder.
     /// </summary>
+    // DUMMY EDIT 2 - safe to remove. Verifies the latest local lift changes reach GitHub.
     public static class LiftAlignment
     {
         public const int MaxSurveyTowers = 28;

@@ -352,6 +352,22 @@ namespace AlpineResort.Game
                     GameObject chair = MeshKit.Create(carrierName, carrierMesh, carrierMaterial, visual.Root.transform);
                     visual.Chairs.Add(chair.transform);
 
+                    if (lift.Kind == LiftKind.Gondola)
+                    {
+                        for (int rider = 0; rider < 8; rider++)
+                        {
+                            if ((i * 3 + rider) % 4 == 0)
+                                continue;
+                            float x = rider < 4 ? -0.72f : 0.72f;
+                            float z = -0.82f + (rider % 4) * 0.54f;
+                            GameObject passenger = MeshKit.Create("Gondola passenger",
+                                _chairPassengerMesh, _jackets[(i * 5 + rider) % _jackets.Length], chair.transform);
+                            passenger.transform.localPosition = new Vector3(x, 1.12f, z);
+                            passenger.transform.localScale = new Vector3(0.48f, 0.48f, 0.48f);
+                            passenger.transform.localRotation = Quaternion.Euler(0f, x < 0f ? 90f : -90f, 0f);
+                        }
+                    }
+
                     if (lift.Kind == LiftKind.Chair2 || lift.Kind == LiftKind.HighSpeedQuad)
                     {
                         int seats = lift.Kind == LiftKind.HighSpeedQuad ? 4 : 2;
@@ -1072,17 +1088,18 @@ namespace AlpineResort.Game
                             Quaternion.FromToRotation(Vector3.up, direction));
                     }
                 }
+                Vector3 centralSheave = armCenter + Vector3.up * 0.42f;
                 for (int ring = 0; ring < 12; ring++)
                 {
                     float angle = ring * Mathf.PI * 2f / 12f;
-                    Vector3 rivet = sheaveCenter + across * (Mathf.Cos(angle) * 0.32f) + direction * (Mathf.Sin(angle) * 0.32f);
+                    Vector3 rivet = centralSheave + across * (Mathf.Cos(angle) * 0.32f) + direction * (Mathf.Sin(angle) * 0.32f);
                     steel.AddCylinder(rivet, 0.028f, 0.028f, 8,
                         Quaternion.FromToRotation(Vector3.up, across));
                 }
                 for (int bolt = -1; bolt <= 1; bolt += 2)
                 {
                     steel.AddCylinder(foot + across * bolt * 0.48f + Vector3.up * 0.22f, 0.055f, 0.12f, 10);
-                    steel.AddCylinder(sheaveCenter + across * bolt * 0.22f, 0.035f, 0.04f, 8,
+                    steel.AddCylinder(centralSheave + across * bolt * 0.22f, 0.035f, 0.04f, 8,
                         Quaternion.FromToRotation(Vector3.up, across));
                 }
                 steel.AddBox(armCenter + across * 0.72f + Vector3.up * 0.82f,
@@ -1345,6 +1362,29 @@ namespace AlpineResort.Game
             builder.AddBox(new Vector3(1.1f, 0.95f, 0f), new Vector3(0.12f, 1.5f, 2.5f));
             builder.AddBox(new Vector3(0f, 1.62f, 1.32f), new Vector3(0.55f, 0.9f, 0.06f));
             builder.AddBox(new Vector3(0f, 1.62f, -1.32f), new Vector3(0.55f, 0.9f, 0.06f));
+            // Twin entry doors, handles, glass rails and boarding bumpers.
+            for (int side = -1; side <= 1; side += 2)
+            {
+                builder.AddBox(new Vector3(side * 0.72f, 0.96f, 1.36f), new Vector3(0.62f, 1.38f, 0.075f));
+                builder.AddBox(new Vector3(side * 0.72f, 0.96f, 1.42f), new Vector3(0.025f, 1.2f, 0.04f));
+                builder.AddCylinder(new Vector3(side * 0.42f, 0.92f, 1.46f), 0.035f, 0.18f, 10,
+                    Quaternion.FromToRotation(Vector3.up, Vector3.forward));
+                builder.AddCylinder(new Vector3(side * 1.0f, 0.18f, 1.45f), 0.16f, 0.24f, 12,
+                    Quaternion.FromToRotation(Vector3.up, Vector3.forward));
+            }
+            // Roof rain gutters, ventilation hatch and emergency beacon.
+            builder.AddBox(new Vector3(0f, 1.88f, 0f), new Vector3(1.72f, 0.16f, 2.42f));
+            builder.AddBox(new Vector3(0f, 2.02f, 0f), new Vector3(0.72f, 0.12f, 0.72f));
+            builder.AddCylinder(new Vector3(0.86f, 1.95f, 0f), 0.09f, 0.12f, 12,
+                Quaternion.FromToRotation(Vector3.up, Vector3.right));
+            builder.AddCylinder(new Vector3(-0.86f, 1.95f, 0f), 0.09f, 0.12f, 12,
+                Quaternion.FromToRotation(Vector3.up, Vector3.right));
+            // Ski racks under the bench line.
+            for (int rack = -2; rack <= 2; rack++)
+            {
+                builder.AddBox(new Vector3(rack * 0.38f, 0.18f, 1.12f), new Vector3(0.055f, 0.28f, 1.22f));
+                builder.AddBox(new Vector3(rack * 0.38f, 0.23f, -1.12f), new Vector3(0.055f, 0.28f, 1.22f));
+            }
             // Bench seats and ski rack.
             builder.AddBox(new Vector3(0f, 0.44f, -0.55f), new Vector3(1.9f, 0.18f, 0.7f));
             builder.AddBox(new Vector3(0f, 0.44f, 0.55f), new Vector3(1.9f, 0.18f, 0.7f));
@@ -1357,12 +1397,21 @@ namespace AlpineResort.Game
             }
             for (int rib = -3; rib <= 3; rib++)
                 builder.AddBox(new Vector3(rib * 0.32f, 1.73f, 0f), new Vector3(0.035f, 0.035f, 2.45f));
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int bolt = -2; bolt <= 2; bolt++)
+                    builder.AddCylinder(new Vector3(side * 1.16f, 0.95f, bolt * 0.5f), 0.035f, 0.025f, 8,
+                        Quaternion.FromToRotation(Vector3.up, Vector3.right));
+            }
             builder.AddBox(new Vector3(-0.82f, 1.58f, 1.34f), new Vector3(0.18f, 0.56f, 0.08f));
             builder.AddBox(new Vector3(0.82f, 1.58f, -1.34f), new Vector3(0.18f, 0.56f, 0.08f));
             // Hanger and grip.
             builder.AddCylinder(new Vector3(0f, 1.9f, 0f), 0.1f, 1.4f, 8);
             builder.AddBox(new Vector3(0f, 3.3f, 0f), new Vector3(0.55f, 0.4f, 0.9f));
             builder.AddBox(new Vector3(0f, 3.6f, 0f), new Vector3(0.9f, 0.18f, 0.28f));
+            builder.AddCylinder(new Vector3(0f, 3.72f, 0f), 0.1f, 0.22f, 12);
+            builder.AddBox(new Vector3(-0.38f, 3.7f, 0f), new Vector3(0.08f, 0.09f, 0.24f));
+            builder.AddBox(new Vector3(0.38f, 3.7f, 0f), new Vector3(0.08f, 0.09f, 0.24f));
             return builder.ToMesh("Gondola cabin", 100000);
         }
 

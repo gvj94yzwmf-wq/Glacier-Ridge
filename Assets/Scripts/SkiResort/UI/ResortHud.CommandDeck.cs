@@ -607,6 +607,7 @@ namespace AlpineResort.UI
             DrawBuildBanner();
             DrawDeckToast();
             DrawDeckSeasonEnd();
+            DrawBoardMeeting();
             DrawDeckTooltip();
         }
 
@@ -636,6 +637,9 @@ namespace AlpineResort.UI
 
         private bool DeckPointOverUi(Vector2 mouse)
         {
+            if (Game.Sim != null && Game.Sim.BoardMeetingPending)
+                return true;
+
             bool over = false;
             if (SkiMode)
             {

@@ -315,6 +315,58 @@ namespace AlpineResort.UI
                 Game.BeginNextSeason();
         }
 
+        private Rect _boardMeetingRect;
+
+        /// <summary>The monthly C-class board room: three projects, one funded per meeting.</summary>
+        private void DrawBoardMeeting()
+        {
+            if (Game == null || Game.Sim == null || !Game.Sim.BoardMeetingPending)
+                return;
+
+            GUI.color = new Color(0.004f, 0.014f, 0.026f, 0.76f);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            float width = Mathf.Min(600f, Screen.width - 28f);
+            float height = 348f;
+            _boardMeetingRect = new Rect((Screen.width - width) * 0.5f,
+                (Screen.height - height) * 0.5f, width, height);
+            DrawDeckPanel(_boardMeetingRect, new Color(0.027f, 0.05f, 0.075f, 0.995f), true);
+
+            GUI.Label(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.y + 20f,
+                _boardMeetingRect.width - 48f, 16f), "C-CLASS BOARD ROOM", _deckEyebrow);
+            GUI.Label(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.y + 40f,
+                _boardMeetingRect.width - 48f, 34f), "THREE PROJECTS ON THE TABLE", _h1);
+            GUI.Label(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.y + 84f,
+                _boardMeetingRect.width - 48f, 18f), "Fund one project this month, or decline and keep the cash.", _small);
+
+            float y = _boardMeetingRect.y + 112f;
+            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, 38f),
+                "Open a new groomed piste", _deckChoice))
+                AcceptBoard("new_run");
+            y += 46f;
+            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, 38f),
+                "Build a level-4 chairlift", _deckChoice))
+                AcceptBoard("new_lift");
+            y += 46f;
+            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, 38f),
+                "Install a snowmaking machine", _deckChoice))
+                AcceptBoard("snow_cannons");
+
+            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.yMax - 62f,
+                _boardMeetingRect.width - 48f, 38f), "Decline this month's proposals", _button))
+            {
+                Game.Sim.DeclineBoardMeeting();
+                Game.SetStatus(Game.Sim.Message, 6f);
+            }
+        }
+
+        private void AcceptBoard(string projectId)
+        {
+            Game.Sim.AcceptBoardUpgrade(projectId);
+            Game.SetStatus(Game.Sim.Message, 6f);
+        }
+
         private void RequestDeckGraphicsPreset(int preset)
         {
             preset = Mathf.Clamp(preset, 0, 2);

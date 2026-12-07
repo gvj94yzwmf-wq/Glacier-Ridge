@@ -847,7 +847,7 @@ namespace AlpineResort.Sim
             BoardMeetingMonth = Month;
             BoardMeetingPending = Staff > 0;
             if (BoardMeetingPending)
-                Message = "Board room meeting opened. " + Staff + " C-class staff members are presenting four proposals.";
+                Message = "Board room meeting opened. " + Staff + " C-class staff members are presenting three proposals.";
         }
 
         public void DeclineBoardMeeting()

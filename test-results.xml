@@ -1,185 +1,185 @@
 <?xml version="1.0" encoding="utf-8"?>
-<test-run id="2" testcasecount="27" result="Passed" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.2472847">
-  <test-suite type="TestSuite" id="1000" name="My project" fullname="My project" runstate="Runnable" testcasecount="27" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.247285" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0">
+<test-run id="2" testcasecount="27" result="Passed" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0" engine-version="3.5.0.0" clr-version="4.0.30319.42000" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.1072236">
+  <test-suite type="TestSuite" id="1000" name="My project" fullname="My project" runstate="Runnable" testcasecount="27" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.107224" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0">
     <properties>
       <property name="platform" value="EditMode" />
     </properties>
-    <test-suite type="Assembly" id="1031" name="SkiResort.Tests.dll" fullname="/Users/danielhastiemacbookneo/.freebuff/worktrees/6f31bd8a/e49e562b966e45d10f53d0970f93998060868528c50e47c2/Library/ScriptAssemblies/SkiResort.Tests.dll" runstate="Runnable" testcasecount="27" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.236755" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0">
+    <test-suite type="Assembly" id="1031" name="SkiResort.Tests.dll" fullname="/Users/danielhastiemacbookneo/.freebuff/worktrees/6f31bd8a/e49e562b966e45d10f53d0970f93998060868528c50e47c2/Library/ScriptAssemblies/SkiResort.Tests.dll" runstate="Runnable" testcasecount="27" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.101565" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0">
       <properties>
-        <property name="_PID" value="24510" />
+        <property name="_PID" value="25702" />
         <property name="_APPDOMAIN" value="Unity Child Domain" />
         <property name="platform" value="EditMode" />
         <property name="EditorOnly" value="True" />
       </properties>
-      <test-suite type="TestSuite" id="1032" name="AlpineResort" fullname="AlpineResort" runstate="Runnable" testcasecount="27" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.236069" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0">
+      <test-suite type="TestSuite" id="1032" name="AlpineResort" fullname="AlpineResort" runstate="Runnable" testcasecount="27" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.100371" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0">
         <properties />
-        <test-suite type="TestSuite" id="1033" name="Tests" fullname="AlpineResort.Tests" runstate="Runnable" testcasecount="27" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.232057" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0">
+        <test-suite type="TestSuite" id="1033" name="Tests" fullname="AlpineResort.Tests" runstate="Runnable" testcasecount="27" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.099460" total="27" passed="27" failed="0" inconclusive="0" skipped="0" asserts="0">
           <properties />
-          <test-suite type="TestFixture" id="1001" name="LiftEngineeringTests" fullname="AlpineResort.Tests.LiftEngineeringTests" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" testcasecount="8" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.187563" total="8" passed="8" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <test-suite type="TestFixture" id="1001" name="LiftEngineeringTests" fullname="AlpineResort.Tests.LiftEngineeringTests" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" testcasecount="8" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.075784" total="8" passed="8" failed="0" inconclusive="0" skipped="0" asserts="0">
             <properties />
-            <test-case id="1009" name="DetailedLiftStateSurvivesSaveRestore" fullname="AlpineResort.Tests.LiftEngineeringTests.DetailedLiftStateSurvivesSaveRestore" methodname="DetailedLiftStateSurvivesSaveRestore" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="1298734874" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.125590" asserts="0">
+            <test-case id="1009" name="DetailedLiftStateSurvivesSaveRestore" fullname="AlpineResort.Tests.LiftEngineeringTests.DetailedLiftStateSurvivesSaveRestore" methodname="DetailedLiftStateSurvivesSaveRestore" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="793678715" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.024872" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1008" name="LegacyLiftSaveMigratesComponentsTowersAndServiceInterval" fullname="AlpineResort.Tests.LiftEngineeringTests.LegacyLiftSaveMigratesComponentsTowersAndServiceInterval" methodname="LegacyLiftSaveMigratesComponentsTowersAndServiceInterval" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="557647402" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.024617" asserts="0">
+            <test-case id="1008" name="LegacyLiftSaveMigratesComponentsTowersAndServiceInterval" fullname="AlpineResort.Tests.LiftEngineeringTests.LegacyLiftSaveMigratesComponentsTowersAndServiceInterval" methodname="LegacyLiftSaveMigratesComponentsTowersAndServiceInterval" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="771760431" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.019087" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1002" name="OperatingDaysWearEveryAssemblyAndConsumeTheServiceClock" fullname="AlpineResort.Tests.LiftEngineeringTests.OperatingDaysWearEveryAssemblyAndConsumeTheServiceClock" methodname="OperatingDaysWearEveryAssemblyAndConsumeTheServiceClock" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="933705187" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.002088" asserts="0">
+            <test-case id="1002" name="OperatingDaysWearEveryAssemblyAndConsumeTheServiceClock" fullname="AlpineResort.Tests.LiftEngineeringTests.OperatingDaysWearEveryAssemblyAndConsumeTheServiceClock" methodname="OperatingDaysWearEveryAssemblyAndConsumeTheServiceClock" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="1853417857" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.001729" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1003" name="OverdueServiceRaisesRiskAndInspectionWarns" fullname="AlpineResort.Tests.LiftEngineeringTests.OverdueServiceRaisesRiskAndInspectionWarns" methodname="OverdueServiceRaisesRiskAndInspectionWarns" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="1413632721" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000950" asserts="0">
+            <test-case id="1003" name="OverdueServiceRaisesRiskAndInspectionWarns" fullname="AlpineResort.Tests.LiftEngineeringTests.OverdueServiceRaisesRiskAndInspectionWarns" methodname="OverdueServiceRaisesRiskAndInspectionWarns" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="241528144" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000512" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1006" name="RecordTrafficCalculatesQueueAndWaitFromRemainingCapacity" fullname="AlpineResort.Tests.LiftEngineeringTests.RecordTrafficCalculatesQueueAndWaitFromRemainingCapacity" methodname="RecordTrafficCalculatesQueueAndWaitFromRemainingCapacity" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="1763880238" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000958" asserts="0">
+            <test-case id="1006" name="RecordTrafficCalculatesQueueAndWaitFromRemainingCapacity" fullname="AlpineResort.Tests.LiftEngineeringTests.RecordTrafficCalculatesQueueAndWaitFromRemainingCapacity" methodname="RecordTrafficCalculatesQueueAndWaitFromRemainingCapacity" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="463314667" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000492" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1007" name="ReplacingEachComponentChargesItsCostAndRestoresIt" fullname="AlpineResort.Tests.LiftEngineeringTests.ReplacingEachComponentChargesItsCostAndRestoresIt" methodname="ReplacingEachComponentChargesItsCostAndRestoresIt" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="803424284" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.001699" asserts="0">
+            <test-case id="1007" name="ReplacingEachComponentChargesItsCostAndRestoresIt" fullname="AlpineResort.Tests.LiftEngineeringTests.ReplacingEachComponentChargesItsCostAndRestoresIt" methodname="ReplacingEachComponentChargesItsCostAndRestoresIt" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="530555855" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.001875" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1004" name="WindAboveTheLimitHoldsTheLiftForTheWholeDay" fullname="AlpineResort.Tests.LiftEngineeringTests.WindAboveTheLimitHoldsTheLiftForTheWholeDay" methodname="WindAboveTheLimitHoldsTheLiftForTheWholeDay" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="276888852" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000904" asserts="0">
+            <test-case id="1004" name="WindAboveTheLimitHoldsTheLiftForTheWholeDay" fullname="AlpineResort.Tests.LiftEngineeringTests.WindAboveTheLimitHoldsTheLiftForTheWholeDay" methodname="WindAboveTheLimitHoldsTheLiftForTheWholeDay" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="1617039258" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.003095" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1005" name="WornTowersLowerTheEffectiveWindLimit" fullname="AlpineResort.Tests.LiftEngineeringTests.WornTowersLowerTheEffectiveWindLimit" methodname="WornTowersLowerTheEffectiveWindLimit" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="489380577" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000895" asserts="0">
+            <test-case id="1005" name="WornTowersLowerTheEffectiveWindLimit" fullname="AlpineResort.Tests.LiftEngineeringTests.WornTowersLowerTheEffectiveWindLimit" methodname="WornTowersLowerTheEffectiveWindLimit" classname="AlpineResort.Tests.LiftEngineeringTests" runstate="Runnable" seed="490085915" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000495" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
           </test-suite>
-          <test-suite type="TestFixture" id="1010" name="ResortSimTests" fullname="AlpineResort.Tests.ResortSimTests" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.037333" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <test-suite type="TestFixture" id="1010" name="ResortSimTests" fullname="AlpineResort.Tests.ResortSimTests" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" testcasecount="14" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.019167" total="14" passed="14" failed="0" inconclusive="0" skipped="0" asserts="0">
             <properties />
-            <test-case id="1011" name="BoardMeetingAcceptsOneCClassUpgradeAndCloses" fullname="AlpineResort.Tests.ResortSimTests.BoardMeetingAcceptsOneCClassUpgradeAndCloses" methodname="BoardMeetingAcceptsOneCClassUpgradeAndCloses" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1403910562" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.002892" asserts="0">
+            <test-case id="1011" name="BoardMeetingAcceptsOneCClassUpgradeAndCloses" fullname="AlpineResort.Tests.ResortSimTests.BoardMeetingAcceptsOneCClassUpgradeAndCloses" methodname="BoardMeetingAcceptsOneCClassUpgradeAndCloses" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="292172312" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000846" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1014" name="BuiltRunIsLiftServedAndCompletesOpeningChallenge" fullname="AlpineResort.Tests.ResortSimTests.BuiltRunIsLiftServedAndCompletesOpeningChallenge" methodname="BuiltRunIsLiftServedAndCompletesOpeningChallenge" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1082961673" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000579" asserts="0">
+            <test-case id="1014" name="BuiltRunIsLiftServedAndCompletesOpeningChallenge" fullname="AlpineResort.Tests.ResortSimTests.BuiltRunIsLiftServedAndCompletesOpeningChallenge" methodname="BuiltRunIsLiftServedAndCompletesOpeningChallenge" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1656114669" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000342" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1018" name="CClassStaffOfferImplementsOneResearchImmediatelyForFree" fullname="AlpineResort.Tests.ResortSimTests.CClassStaffOfferImplementsOneResearchImmediatelyForFree" methodname="CClassStaffOfferImplementsOneResearchImmediatelyForFree" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="608993853" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.004936" asserts="0">
+            <test-case id="1018" name="CClassStaffOfferImplementsOneResearchImmediatelyForFree" fullname="AlpineResort.Tests.ResortSimTests.CClassStaffOfferImplementsOneResearchImmediatelyForFree" methodname="CClassStaffOfferImplementsOneResearchImmediatelyForFree" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1001690947" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000659" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1022" name="ClosedResortHasNoDailyCashLossOrDebtAccrual" fullname="AlpineResort.Tests.ResortSimTests.ClosedResortHasNoDailyCashLossOrDebtAccrual" methodname="ClosedResortHasNoDailyCashLossOrDebtAccrual" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1651637936" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.003928" asserts="0">
+            <test-case id="1022" name="ClosedResortHasNoDailyCashLossOrDebtAccrual" fullname="AlpineResort.Tests.ResortSimTests.ClosedResortHasNoDailyCashLossOrDebtAccrual" methodname="ClosedResortHasNoDailyCashLossOrDebtAccrual" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="674143611" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.002226" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1012" name="DailyReportExplainsVisitorGroupsAndNextAction" fullname="AlpineResort.Tests.ResortSimTests.DailyReportExplainsVisitorGroupsAndNextAction" methodname="DailyReportExplainsVisitorGroupsAndNextAction" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1447727039" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000912" asserts="0">
+            <test-case id="1012" name="DailyReportExplainsVisitorGroupsAndNextAction" fullname="AlpineResort.Tests.ResortSimTests.DailyReportExplainsVisitorGroupsAndNextAction" methodname="DailyReportExplainsVisitorGroupsAndNextAction" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1812478584" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000291" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1015" name="DownhillLiftIsRejectedWithoutChargingOrCreatingEquipment" fullname="AlpineResort.Tests.ResortSimTests.DownhillLiftIsRejectedWithoutChargingOrCreatingEquipment" methodname="DownhillLiftIsRejectedWithoutChargingOrCreatingEquipment" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1228584760" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000602" asserts="0">
+            <test-case id="1015" name="DownhillLiftIsRejectedWithoutChargingOrCreatingEquipment" fullname="AlpineResort.Tests.ResortSimTests.DownhillLiftIsRejectedWithoutChargingOrCreatingEquipment" methodname="DownhillLiftIsRejectedWithoutChargingOrCreatingEquipment" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1667831909" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000170" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1016" name="FailedLiftVisualTransactionCanRefundFullConstructionCost" fullname="AlpineResort.Tests.ResortSimTests.FailedLiftVisualTransactionCanRefundFullConstructionCost" methodname="FailedLiftVisualTransactionCanRefundFullConstructionCost" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="615456761" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.001005" asserts="0">
+            <test-case id="1016" name="FailedLiftVisualTransactionCanRefundFullConstructionCost" fullname="AlpineResort.Tests.ResortSimTests.FailedLiftVisualTransactionCanRefundFullConstructionCost" methodname="FailedLiftVisualTransactionCanRefundFullConstructionCost" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1232710606" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000364" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1023" name="FullSeasonCanBeReviewedSavedAndAdvanced" fullname="AlpineResort.Tests.ResortSimTests.FullSeasonCanBeReviewedSavedAndAdvanced" methodname="FullSeasonCanBeReviewedSavedAndAdvanced" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="2055180735" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.010188" asserts="0">
+            <test-case id="1023" name="FullSeasonCanBeReviewedSavedAndAdvanced" fullname="AlpineResort.Tests.ResortSimTests.FullSeasonCanBeReviewedSavedAndAdvanced" methodname="FullSeasonCanBeReviewedSavedAndAdvanced" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1230661466" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.008468" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1019" name="LancePlacementCannotBypassItsResearchUnlock" fullname="AlpineResort.Tests.ResortSimTests.LancePlacementCannotBypassItsResearchUnlock" methodname="LancePlacementCannotBypassItsResearchUnlock" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="833349649" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.001003" asserts="0">
+            <test-case id="1019" name="LancePlacementCannotBypassItsResearchUnlock" fullname="AlpineResort.Tests.ResortSimTests.LancePlacementCannotBypassItsResearchUnlock" methodname="LancePlacementCannotBypassItsResearchUnlock" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="735186434" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000978" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1021" name="LoanInterestIsChargedExactlyOnceInDailyCashFlow" fullname="AlpineResort.Tests.ResortSimTests.LoanInterestIsChargedExactlyOnceInDailyCashFlow" methodname="LoanInterestIsChargedExactlyOnceInDailyCashFlow" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="8615180" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000425" asserts="0">
+            <test-case id="1021" name="LoanInterestIsChargedExactlyOnceInDailyCashFlow" fullname="AlpineResort.Tests.ResortSimTests.LoanInterestIsChargedExactlyOnceInDailyCashFlow" methodname="LoanInterestIsChargedExactlyOnceInDailyCashFlow" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="743942327" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000255" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1020" name="LoanPreviewBonusesMatchTreasuryResearch" fullname="AlpineResort.Tests.ResortSimTests.LoanPreviewBonusesMatchTreasuryResearch" methodname="LoanPreviewBonusesMatchTreasuryResearch" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="241750093" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000395" asserts="0">
+            <test-case id="1020" name="LoanPreviewBonusesMatchTreasuryResearch" fullname="AlpineResort.Tests.ResortSimTests.LoanPreviewBonusesMatchTreasuryResearch" methodname="LoanPreviewBonusesMatchTreasuryResearch" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1881328929" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000168" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1024" name="OlderSaveWithMissingCollectionsRestoresSafely" fullname="AlpineResort.Tests.ResortSimTests.OlderSaveWithMissingCollectionsRestoresSafely" methodname="OlderSaveWithMissingCollectionsRestoresSafely" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="24086460" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000307" asserts="0">
+            <test-case id="1024" name="OlderSaveWithMissingCollectionsRestoresSafely" fullname="AlpineResort.Tests.ResortSimTests.OlderSaveWithMissingCollectionsRestoresSafely" methodname="OlderSaveWithMissingCollectionsRestoresSafely" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1417133115" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000236" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1013" name="ScheduledEventHasAdvanceNoticeAndReadableOutcome" fullname="AlpineResort.Tests.ResortSimTests.ScheduledEventHasAdvanceNoticeAndReadableOutcome" methodname="ScheduledEventHasAdvanceNoticeAndReadableOutcome" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="169191513" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.001549" asserts="0">
+            <test-case id="1013" name="ScheduledEventHasAdvanceNoticeAndReadableOutcome" fullname="AlpineResort.Tests.ResortSimTests.ScheduledEventHasAdvanceNoticeAndReadableOutcome" methodname="ScheduledEventHasAdvanceNoticeAndReadableOutcome" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="342531381" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000843" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1017" name="SnowGunResearchUnlocksOnlyItsPromisedMachineTypes" fullname="AlpineResort.Tests.ResortSimTests.SnowGunResearchUnlocksOnlyItsPromisedMachineTypes" methodname="SnowGunResearchUnlocksOnlyItsPromisedMachineTypes" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1150500050" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000381" asserts="0">
+            <test-case id="1017" name="SnowGunResearchUnlocksOnlyItsPromisedMachineTypes" fullname="AlpineResort.Tests.ResortSimTests.SnowGunResearchUnlocksOnlyItsPromisedMachineTypes" methodname="SnowGunResearchUnlocksOnlyItsPromisedMachineTypes" classname="AlpineResort.Tests.ResortSimTests" runstate="Runnable" seed="1099027043" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000211" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
           </test-suite>
-          <test-suite type="TestFixture" id="1025" name="SnowSurfaceTests" fullname="AlpineResort.Tests.SnowSurfaceTests" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.005080" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
+          <test-suite type="TestFixture" id="1025" name="SnowSurfaceTests" fullname="AlpineResort.Tests.SnowSurfaceTests" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" testcasecount="5" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.002806" total="5" passed="5" failed="0" inconclusive="0" skipped="0" asserts="0">
             <properties />
-            <test-case id="1026" name="FreshColdSnowClassifiesAsPowder" fullname="AlpineResort.Tests.SnowSurfaceTests.FreshColdSnowClassifiesAsPowder" methodname="FreshColdSnowClassifiesAsPowder" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="1605122243" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.002757" asserts="0">
+            <test-case id="1026" name="FreshColdSnowClassifiesAsPowder" fullname="AlpineResort.Tests.SnowSurfaceTests.FreshColdSnowClassifiesAsPowder" methodname="FreshColdSnowClassifiesAsPowder" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="379066036" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.001247" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1029" name="OlderUntouchedSnowClassifiesAsPacked" fullname="AlpineResort.Tests.SnowSurfaceTests.OlderUntouchedSnowClassifiesAsPacked" methodname="OlderUntouchedSnowClassifiesAsPacked" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="1729708536" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000155" asserts="0">
+            <test-case id="1029" name="OlderUntouchedSnowClassifiesAsPacked" fullname="AlpineResort.Tests.SnowSurfaceTests.OlderUntouchedSnowClassifiesAsPacked" methodname="OlderUntouchedSnowClassifiesAsPacked" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="2008290169" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000120" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1030" name="PreSeededNetworkKeepsItsNamesWithoutResearchOrCash" fullname="AlpineResort.Tests.SnowSurfaceTests.PreSeededNetworkKeepsItsNamesWithoutResearchOrCash" methodname="PreSeededNetworkKeepsItsNamesWithoutResearchOrCash" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="2119338060" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000546" asserts="0">
+            <test-case id="1030" name="PreSeededNetworkKeepsItsNamesWithoutResearchOrCash" fullname="AlpineResort.Tests.SnowSurfaceTests.PreSeededNetworkKeepsItsNamesWithoutResearchOrCash" methodname="PreSeededNetworkKeepsItsNamesWithoutResearchOrCash" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="473251673" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000347" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1027" name="RecentCatPassClassifiesAsGroomed" fullname="AlpineResort.Tests.SnowSurfaceTests.RecentCatPassClassifiesAsGroomed" methodname="RecentCatPassClassifiesAsGroomed" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="250494648" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000085" asserts="0">
+            <test-case id="1027" name="RecentCatPassClassifiesAsGroomed" fullname="AlpineResort.Tests.SnowSurfaceTests.RecentCatPassClassifiesAsGroomed" methodname="RecentCatPassClassifiesAsGroomed" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="956866400" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000065" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />
               </properties>
             </test-case>
-            <test-case id="1028" name="ThinOrScrapedCoverClassifiesAsIce" fullname="AlpineResort.Tests.SnowSurfaceTests.ThinOrScrapedCoverClassifiesAsIce" methodname="ThinOrScrapedCoverClassifiesAsIce" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="1986249655" result="Passed" start-time="2026-12-07 13:32:57Z" end-time="2026-12-07 13:32:57Z" duration="0.000112" asserts="0">
+            <test-case id="1028" name="ThinOrScrapedCoverClassifiesAsIce" fullname="AlpineResort.Tests.SnowSurfaceTests.ThinOrScrapedCoverClassifiesAsIce" methodname="ThinOrScrapedCoverClassifiesAsIce" classname="AlpineResort.Tests.SnowSurfaceTests" runstate="Runnable" seed="677727084" result="Passed" start-time="2026-12-07 13:39:49Z" end-time="2026-12-07 13:39:49Z" duration="0.000103" asserts="0">
               <properties>
                 <property name="retryIteration" value="0" />
                 <property name="repeatIteration" value="0" />

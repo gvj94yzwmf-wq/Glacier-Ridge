@@ -174,7 +174,8 @@ namespace AlpineResort.Game
         public AlpineTerrain Terrain;
         public OrbitCamera Orbit;
         public SkiPlayer Skier;
-        public ResortHud Hud;
+        public IResortHud Hud;
+        public bool UsesLegacyHud { get; private set; }
         public Camera GameCamera;
 
         public float DaySeconds = 16f;
@@ -560,12 +561,44 @@ namespace AlpineResort.Game
             CreateSnowfall();
             CreateCloudCover();
 
-            if (Hud == null)
-                Hud = GetComponent<ResortHud>();
-            if (Hud == null)
-                Hud = gameObject.AddComponent<ResortHud>();
-            Hud.Game = this;
-            Hud.ResetForSlot(AlpineTerrain.ActiveProfile);
+            CreateHud();
+        }
+
+        private void CreateHud()
+        {
+            bool legacy = PlayerPrefs.GetInt("gr_hud_legacy", 0) != 0;
+            UsesLegacyHud = legacy;
+            if (legacy)
+            {
+                ResortHud fallback = gameObject.AddComponent<ResortHud>();
+                fallback.Game = this;
+                Hud = fallback;
+                fallback.ResetUi();
+                return;
+            }
+
+            ResortHudUgui hud = gameObject.AddComponent<ResortHudUgui>();
+            hud.Game = this;
+            Hud = hud;
+        }
+
+        public void UseFallbackHud(string reason)
+        {
+            if (Hud is ResortHud)
+                return;
+
+            MonoBehaviour old = Hud as MonoBehaviour;
+            if (old != null)
+                Destroy(old);
+
+            ResortHud fallback = gameObject.AddComponent<ResortHud>();
+            fallback.Game = this;
+            fallback.ResetUi();
+            Hud = fallback;
+            UsesLegacyHud = true;
+
+            string detail = string.IsNullOrEmpty(reason) ? "unknown error" : reason;
+            SetStatus("HUD error: " + detail + " - running the legacy HUD.", 20f);
         }
 
         private void ConfigurePresentationQuality()
@@ -589,11 +622,16 @@ namespace AlpineResort.Game
             pipeline.shadowCascadeCount = cascades;
             pipeline.mainLightShadowmapResolution = shadowMapSize;
             pipeline.msaaSampleCount = antiAliasing;
+            pipeline.supportsCameraDepthTexture = true;
+            pipeline.supportsCameraOpaqueTexture = true;
 
             UniversalAdditionalCameraData cameraData = GameCamera.GetUniversalAdditionalCameraData();
             cameraData.renderPostProcessing = true;
-            cameraData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+            cameraData.requiresDepthTexture = true;
+            cameraData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
             cameraData.antialiasingQuality = AntialiasingQuality.High;
+            QualitySettings.lodBias = GraphicsPreset == 0 ? 1f : GraphicsPreset == 1 ? 1.35f : 1.8f;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
         }
 
         public void SetGraphicsPreset(int preset)
@@ -652,23 +690,23 @@ namespace AlpineResort.Game
             volume.profile = ScriptableObject.CreateInstance<VolumeProfile>();
 
             ColorAdjustments color = volume.profile.Add<ColorAdjustments>(true);
-            color.postExposure.Override(0.1f);
-            color.contrast.Override(12f);
-            color.saturation.Override(8f);
+            color.postExposure.Override(0.12f);
+            color.contrast.Override(14f);
+            color.saturation.Override(10f);
             color.colorFilter.Override(new Color(0.96f, 0.985f, 1f, 1f));
 
             Tonemapping tonemapping = volume.profile.Add<Tonemapping>(true);
             tonemapping.mode.Override(TonemappingMode.ACES);
 
             Bloom bloom = volume.profile.Add<Bloom>(true);
-            bloom.threshold.Override(1.25f);
-            bloom.intensity.Override(0.22f);
-            bloom.scatter.Override(0.58f);
+            bloom.threshold.Override(1.18f);
+            bloom.intensity.Override(0.28f);
+            bloom.scatter.Override(0.62f);
             bloom.tint.Override(new Color(0.78f, 0.88f, 1f, 1f));
 
             Vignette vignette = volume.profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.12f);
-            vignette.smoothness.Override(0.72f);
+            vignette.intensity.Override(0.14f);
+            vignette.smoothness.Override(0.78f);
             vignette.rounded.Override(true);
 
             FilmGrain grain = volume.profile.Add<FilmGrain>(true);
@@ -685,13 +723,13 @@ namespace AlpineResort.Game
                 Material sky = new Material(skyShader);
                 sky.name = "Alpine sky";
                 if (sky.HasProperty("_SkyTint"))
-                    sky.SetColor("_SkyTint", new Color(0.34f, 0.55f, 0.82f));
+                    sky.SetColor("_SkyTint", new Color(0.30f, 0.50f, 0.78f));
                 if (sky.HasProperty("_GroundColor"))
-                    sky.SetColor("_GroundColor", new Color(0.72f, 0.78f, 0.86f));
+                    sky.SetColor("_GroundColor", new Color(0.68f, 0.74f, 0.84f));
                 if (sky.HasProperty("_AtmosphereThickness"))
-                    sky.SetFloat("_AtmosphereThickness", 0.82f);
+                    sky.SetFloat("_AtmosphereThickness", 1.05f);
                 if (sky.HasProperty("_Exposure"))
-                    sky.SetFloat("_Exposure", 1.28f);
+                    sky.SetFloat("_Exposure", 1.18f);
                 if (sky.HasProperty("_SunDisk"))
                     sky.SetFloat("_SunDisk", 2f);
                 if (sky.HasProperty("_SunSize"))
@@ -700,9 +738,9 @@ namespace AlpineResort.Game
             }
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.54f, 0.66f, 0.84f);
-            RenderSettings.ambientEquatorColor = new Color(0.55f, 0.62f, 0.72f);
-            RenderSettings.ambientGroundColor = new Color(0.33f, 0.39f, 0.48f);
+            RenderSettings.ambientSkyColor = new Color(0.58f, 0.70f, 0.88f);
+            RenderSettings.ambientEquatorColor = new Color(0.58f, 0.66f, 0.76f);
+            RenderSettings.ambientGroundColor = new Color(0.30f, 0.36f, 0.44f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(0.75f, 0.82f, 0.92f);
@@ -1845,7 +1883,7 @@ namespace AlpineResort.Game
 #else
             Vector2 screen = Input.mousePosition;
 #endif
-            return Hud.IsPointerOverUiAt(screen);
+            return Hud != null && Hud.PointerOverUi;
         }
 
         private void CommitBuild(Vector3 second)

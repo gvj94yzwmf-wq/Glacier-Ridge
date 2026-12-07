@@ -59,6 +59,11 @@ namespace AlpineResort.Game
         public float Lane;
         public float WalkProgress;
         public int Style;
+        public int Seed;
+        public int FamilyId;
+        public int FamilyRole;
+        public Transform LeashTarget;
+        public LineRenderer Leash;
     }
 
     /// <summary>Creates every visible object for the resort and animates the guest traffic.</summary>
@@ -110,6 +115,7 @@ namespace AlpineResort.Game
         private Mesh _chair4Mesh;
         private Mesh _gondolaMesh;
         private Mesh _tbarMesh;
+        private Mesh _chairPassengerMesh;
         private float _crowdTimer;
 
         public int RunCount
@@ -175,12 +181,19 @@ namespace AlpineResort.Game
                 MeshKit.Lit(new Color(0.93f, 0.78f, 0.12f), 0.2f),
                 MeshKit.Lit(new Color(0.65f, 0.18f, 0.68f), 0.2f),
                 MeshKit.Lit(new Color(0.12f, 0.72f, 0.62f), 0.2f),
-                MeshKit.Lit(new Color(0.9f, 0.9f, 0.92f), 0.2f)
+                MeshKit.Lit(new Color(0.9f, 0.9f, 0.92f), 0.2f),
+                MeshKit.Lit(new Color(0.16f, 0.68f, 0.34f), 0.24f),
+                MeshKit.Lit(new Color(0.92f, 0.22f, 0.32f), 0.24f),
+                MeshKit.Lit(new Color(0.24f, 0.75f, 0.88f), 0.22f),
+                MeshKit.Lit(new Color(0.86f, 0.52f, 0.76f), 0.22f),
+                MeshKit.Lit(new Color(0.42f, 0.28f, 0.82f), 0.22f),
+                MeshKit.Lit(new Color(0.18f, 0.22f, 0.28f), 0.28f)
             };
 
             _skierMesh = BuildSkierMesh();
             _chairMesh = BuildChairMesh(2);
             _chair4Mesh = BuildChairMesh(4);
+            _chairPassengerMesh = BuildChairPassengerMesh();
             _gondolaMesh = BuildGondolaMesh();
             _tbarMesh = BuildTBarMesh();
             BuildBaseArea();
@@ -338,6 +351,23 @@ namespace AlpineResort.Game
                         : lift.Kind == LiftKind.Drag ? "T-bar" : "Chair";
                     GameObject chair = MeshKit.Create(carrierName, carrierMesh, carrierMaterial, visual.Root.transform);
                     visual.Chairs.Add(chair.transform);
+
+                    if (lift.Kind == LiftKind.Chair2 || lift.Kind == LiftKind.HighSpeedQuad)
+                    {
+                        int seats = lift.Kind == LiftKind.HighSpeedQuad ? 4 : 2;
+                        Mesh passengerMesh = _chairPassengerMesh;
+                        for (int seat = 0; seat < seats; seat++)
+                        {
+                            if ((i * 2 + seat) % 3 == 0)
+                                continue;
+                            float width = seats == 4 ? 3.8f : 2.4f;
+                            float x = -width * 0.5f + width * (seat + 0.5f) / seats;
+                            GameObject passenger = MeshKit.Create("Chairlift passenger",
+                                passengerMesh, _jackets[(i * seats + seat) % _jackets.Length], chair.transform);
+                            passenger.transform.localPosition = new Vector3(x, 0.95f, -0.08f);
+                            passenger.transform.localRotation = Quaternion.identity;
+                        }
+                    }
                 }
                 visual.ChairPhase = (lift.Id % 7) * 0.11f;
                 _lifts[lift.Id] = visual;
@@ -422,13 +452,21 @@ namespace AlpineResort.Game
                 }
             }
             head.AddBox(new Vector3(-0.7f, 7.0f, -0.12f), new Vector3(0.24f, 0.52f, 0.34f));
-            MeshKit.Create("Lance mast, ladder and braces", frame.ToMesh("Snow lance tower"),
+            head.AddBox(new Vector3(0f, 7.82f, 0.35f), new Vector3(0.42f, 0.16f, 0.26f));
+            for (int bolt = -2; bolt <= 2; bolt++)
+            {
+                nozzles.AddCylinder(new Vector3(bolt * 0.31f, 7.78f, 0.62f), 0.022f, 0.11f, 8,
+                    Quaternion.FromToRotation(Vector3.up, Vector3.forward));
+            }
+            frame.AddCylinder(new Vector3(0.72f, 6.88f, -0.05f), 0.09f, 0.08f, 12,
+                Quaternion.FromToRotation(Vector3.up, Vector3.forward));
+            MeshKit.Create("Lance mast, ladder and braces", frame.ToMesh("Snow lance tower", 100000),
                 MeshKit.Lit(new Color(0.58f, 0.65f, 0.7f), 0.28f, 0.55f), root.transform);
-            MeshKit.Create("Nozzle head and weather sensor", head.ToMesh("Snow lance head"),
+            MeshKit.Create("Nozzle head and weather sensor", head.ToMesh("Snow lance head", 100000),
                 MeshKit.Lit(new Color(0.9f, 0.52f, 0.1f), 0.32f, 0.28f), root.transform);
-            MeshKit.Create("Water nozzles and nucleators", nozzles.ToMesh("Snow lance nozzle cluster"),
+            MeshKit.Create("Water nozzles and nucleators", nozzles.ToMesh("Snow lance nozzle cluster", 100000),
                 MeshKit.Lit(new Color(0.75f, 0.69f, 0.52f), 0.42f, 0.58f), root.transform);
-            MeshKit.Create("Water and air supply risers", hoses.ToMesh("Snow lance risers"),
+            MeshKit.Create("Water and air supply risers", hoses.ToMesh("Snow lance risers", 100000),
                 MeshKit.Lit(new Color(0.07f, 0.12f, 0.16f), 0.22f), root.transform);
             sprayHeight = 7.55f;
             sprayDepth = 0.72f;
@@ -644,19 +682,45 @@ namespace AlpineResort.Game
             }
             grille.AddBox(new Vector3(-0.9f, 3.16f, -0.28f), new Vector3(0.38f, 0.54f, 0.42f));
             grille.AddBox(new Vector3(0.82f, 3.0f, -0.38f), new Vector3(0.24f, 0.64f, 0.32f));
+            for (int vent = 0; vent < 9; vent++)
+            {
+                float y = 3.12f + vent * 0.12f;
+                frame.AddBox(new Vector3(-0.9f, y, -0.5f), new Vector3(0.24f, 0.025f, 0.025f));
+            }
+            for (int bolt = 0; bolt < 12; bolt++)
+            {
+                float angle = bolt * Mathf.PI * 2f / 12f;
+                Vector3 position = new Vector3(Mathf.Cos(angle) * 1.02f, 3.62f + Mathf.Sin(angle) * 1.02f, 1.64f);
+                grille.AddCylinder(position, 0.028f, 0.06f, 8, barrelAxis);
+            }
+            for (int spoke = 0; spoke < 6; spoke++)
+            {
+                float angle = spoke * Mathf.PI * 2f / 6f;
+                AddRod(grille,
+                    new Vector3(Mathf.Cos(angle) * 0.2f, 3.62f + Mathf.Sin(angle) * 0.2f, 1.54f),
+                    new Vector3(Mathf.Cos(angle) * 0.52f, 3.62f + Mathf.Sin(angle) * 0.52f, 1.54f),
+                    0.018f, 6);
+            }
 
             // Flexible water/electric hoses visibly connect the head and frame to the snow line.
             AddRod(hoses, new Vector3(-0.95f, 0.42f, -0.85f), new Vector3(-0.75f, 2.62f, -0.35f), 0.075f, 8);
             AddRod(hoses, new Vector3(0.95f, 0.42f, -0.85f), new Vector3(0.76f, 2.62f, -0.32f), 0.07f, 8);
             hoses.AddBox(new Vector3(0f, 0.19f, -1.02f), new Vector3(0.9f, 0.2f, 0.65f));
+            for (int coupling = -1; coupling <= 1; coupling += 2)
+            {
+                AddRod(hoses, new Vector3(coupling * 0.95f, 0.42f, -0.85f),
+                    new Vector3(coupling * 0.95f, 0.42f, -1.28f), 0.15f, 12);
+                grille.AddCylinder(new Vector3(coupling * 0.95f, 0.42f, -1.32f), 0.18f, 0.12f, 12,
+                    Quaternion.Euler(90f, 0f, 0f));
+            }
 
-            MeshKit.Create("Fan-gun access tower and chassis", frame.ToMesh("Fan gun tower chassis"),
+            MeshKit.Create("Fan-gun access tower and chassis", frame.ToMesh("Fan gun tower chassis", 100000),
                 MeshKit.Lit(new Color(0.45f, 0.53f, 0.58f), 0.3f, 0.5f), root);
-            MeshKit.Create("Fan housing and motor", housing.ToMesh("Fan gun housing"),
+            MeshKit.Create("Fan housing and motor", housing.ToMesh("Fan gun housing", 100000),
                 MeshKit.Lit(new Color(0.15f, 0.34f, 0.33f), 0.4f, 0.32f), root);
-            MeshKit.Create("Fan grille, vanes and nozzles", grille.ToMesh("Fan gun grille and nozzles"),
+            MeshKit.Create("Fan grille, vanes and nozzles", grille.ToMesh("Fan gun grille and nozzles", 100000),
                 MeshKit.Lit(new Color(0.78f, 0.82f, 0.81f), 0.48f, 0.42f), root);
-            MeshKit.Create("Fan water and power connections", hoses.ToMesh("Fan gun hose connections"),
+            MeshKit.Create("Fan water and power connections", hoses.ToMesh("Fan gun hose connections", 100000),
                 MeshKit.Lit(new Color(0.075f, 0.12f, 0.15f), 0.2f), root);
         }
 
@@ -999,6 +1063,32 @@ namespace AlpineResort.Game
                 Vector3 plate = foot + direction * 1.55f + Vector3.up * 1.8f;
                 markings.AddBox(plate, new Vector3(0.75f, 0.85f, 0.06f), rotation);
                 markings.AddBox(armCenter + Vector3.up * 0.15f + direction * 0.55f, new Vector3(0.9f, 0.3f, 0.08f), rotation);
+                for (int row = -2; row <= 2; row++)
+                {
+                    for (int col = -1; col <= 1; col++)
+                    {
+                        Vector3 rivet = plate + across * (col * 0.22f) + Vector3.up * (row * 0.13f);
+                        steel.AddCylinder(rivet, 0.035f, 0.018f, 10,
+                            Quaternion.FromToRotation(Vector3.up, direction));
+                    }
+                }
+                for (int ring = 0; ring < 12; ring++)
+                {
+                    float angle = ring * Mathf.PI * 2f / 12f;
+                    Vector3 rivet = sheaveCenter + across * (Mathf.Cos(angle) * 0.32f) + direction * (Mathf.Sin(angle) * 0.32f);
+                    steel.AddCylinder(rivet, 0.028f, 0.028f, 8,
+                        Quaternion.FromToRotation(Vector3.up, across));
+                }
+                for (int bolt = -1; bolt <= 1; bolt += 2)
+                {
+                    steel.AddCylinder(foot + across * bolt * 0.48f + Vector3.up * 0.22f, 0.055f, 0.12f, 10);
+                    steel.AddCylinder(sheaveCenter + across * bolt * 0.22f, 0.035f, 0.04f, 8,
+                        Quaternion.FromToRotation(Vector3.up, across));
+                }
+                steel.AddBox(armCenter + across * 0.72f + Vector3.up * 0.82f,
+                    new Vector3(0.12f, 1.2f, 0.12f), rotation);
+                steel.AddBox(armCenter - across * 0.72f + Vector3.up * 0.82f,
+                    new Vector3(0.12f, 1.2f, 0.12f), rotation);
 
                 // Orange snow fence guards the downhill side of every third tower.
                 if (i % 3 == 0)
@@ -1014,9 +1104,9 @@ namespace AlpineResort.Game
                 }
             }
 
-            MeshKit.Create("Tower steel", steel.ToMesh("Lift towers"), _towerMaterial, visual.Root.transform);
-            MeshKit.Create("Tower footings", concrete.ToMesh("Lift footings"), _concreteMaterial, visual.Root.transform);
-            MeshKit.Create("Tower markings", markings.ToMesh("Lift markings"), _snowFenceMaterial, visual.Root.transform);
+            MeshKit.Create("Tower steel", steel.ToMesh("Lift towers", 100000), _towerMaterial, visual.Root.transform);
+            MeshKit.Create("Tower footings", concrete.ToMesh("Lift footings", 100000), _concreteMaterial, visual.Root.transform);
+            MeshKit.Create("Tower markings", markings.ToMesh("Lift markings", 100000), _snowFenceMaterial, visual.Root.transform);
         }
 
         private void BuildStations(LiftVisual visual, Vector3 basePosition, Vector3 topPosition)
@@ -1028,11 +1118,11 @@ namespace AlpineResort.Game
             MeshBuilder queue = new MeshBuilder();
             AddStation(concrete, steel, glass, signs, queue, basePosition, topPosition, true, visual.Lift.Kind);
             AddStation(concrete, steel, glass, signs, queue, topPosition, basePosition, false, visual.Lift.Kind);
-            MeshKit.Create("Station buildings", concrete.ToMesh("Lift stations"), _concreteMaterial, visual.Root.transform);
-            MeshKit.Create("Station machinery", steel.ToMesh("Lift machinery"), _steelDarkMaterial, visual.Root.transform);
-            MeshKit.Create("Station glazing", glass.ToMesh("Lift glazing"), _glassMaterial, visual.Root.transform);
-            MeshKit.Create("Station signs", signs.ToMesh("Lift signs"), _signMaterial, visual.Root.transform);
-            MeshKit.Create("Queue maze", queue.ToMesh("Lift queue"), _queueMaterial, visual.Root.transform);
+            MeshKit.Create("Station buildings", concrete.ToMesh("Lift stations", 100000), _concreteMaterial, visual.Root.transform);
+            MeshKit.Create("Station machinery", steel.ToMesh("Lift machinery", 100000), _steelDarkMaterial, visual.Root.transform);
+            MeshKit.Create("Station glazing", glass.ToMesh("Lift glazing", 100000), _glassMaterial, visual.Root.transform);
+            MeshKit.Create("Station signs", signs.ToMesh("Lift signs", 100000), _signMaterial, visual.Root.transform);
+            MeshKit.Create("Queue maze", queue.ToMesh("Lift queue", 100000), _queueMaterial, visual.Root.transform);
         }
 
         private static void AddStation(MeshBuilder concrete, MeshBuilder steel, MeshBuilder glass, MeshBuilder signs,
@@ -1072,6 +1162,27 @@ namespace AlpineResort.Game
                 new Vector3(width, buildingHeight, depth), rotation);
             concrete.AddBox(position + Vector3.up * (buildingHeight + 1.2f),
                 new Vector3(width + 1.4f, 0.5f, depth + 1.2f), rotation);
+            // Real terminal massing: timber-clad eaves, gables, an entry hall and raised roof services.
+            concrete.AddBox(position - direction * (depth * 0.5f + 1.1f) + Vector3.up * 2.1f,
+                new Vector3(width + 2.4f, 0.28f, 2.2f), rotation);
+            concrete.AddBox(position - direction * (depth * 0.5f + 2.3f) + Vector3.up * 1.15f,
+                new Vector3(width + 3.2f, 0.32f, 2.2f), rotation);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                concrete.AddBox(position + across * (side * (width * 0.5f + 0.2f)) + Vector3.up * (buildingHeight * 0.58f),
+                    new Vector3(0.42f, buildingHeight * 0.9f, depth + 0.6f), rotation);
+            }
+            for (int column = -3; column <= 3; column++)
+            {
+                float x = column * (width / 7f);
+                steel.AddBox(position + across * x - direction * (depth * 0.5f + 0.5f) + Vector3.up * 1.55f,
+                    new Vector3(0.12f, 3.1f, 0.12f), rotation);
+                for (int rivetRow = 0; rivetRow < 6; rivetRow++)
+                {
+                    steel.AddCylinder(position + across * x - direction * (depth * 0.5f + 0.58f) + Vector3.up * (0.55f + rivetRow * 0.48f),
+                        0.032f, 0.025f, 8, Quaternion.FromToRotation(Vector3.up, direction));
+                }
+            }
             // Pitched roof panels read as a mountain terminal from above.
             for (int side = -1; side <= 1; side += 2)
                 concrete.AddBox(position + across * (side * width * 0.25f) + Vector3.up * (buildingHeight + 2.0f),
@@ -1080,6 +1191,18 @@ namespace AlpineResort.Game
             // Glazed operator office facing the line.
             glass.AddBox(position + direction * (depth * 0.5f + 0.03f) + Vector3.up * (buildingHeight - 0.2f),
                 new Vector3(width * 0.7f, 1.3f, 0.08f), rotation);
+            for (int pane = -3; pane <= 3; pane++)
+            {
+                glass.AddBox(position + across * pane * 1.15f + direction * (depth * 0.5f + 0.09f) + Vector3.up * (buildingHeight - 0.2f),
+                    new Vector3(0.055f, 1.38f, 0.08f), rotation);
+            }
+            for (int door = -1; door <= 1; door += 2)
+            {
+                signs.AddBox(position + across * (door * width * 0.24f) - direction * (depth * 0.5f + 0.12f) + Vector3.up * 1.55f,
+                    new Vector3(1.05f, 2.2f, 0.08f), rotation);
+                glass.AddBox(position + across * (door * width * 0.24f) - direction * (depth * 0.5f + 0.17f) + Vector3.up * 2.05f,
+                    new Vector3(0.72f, 0.62f, 0.035f), rotation);
+            }
             glass.AddBox(position + across * (width * 0.5f + 0.03f) + Vector3.up * (buildingHeight - 1.0f),
                 new Vector3(0.08f, 1.0f, depth * 0.45f), rotation);
 
@@ -1099,6 +1222,42 @@ namespace AlpineResort.Game
                     new Vector3(0.14f, 3.4f, 0.14f), rotation);
             signs.AddBox(signPosition, new Vector3(2.8f, 1.25f, 0.1f), rotation);
             signs.AddBox(signPosition + Vector3.up * 0.42f, new Vector3(2.6f, 0.16f, 0.12f), rotation);
+            signs.AddBox(signPosition - Vector3.up * 0.42f, new Vector3(2.6f, 0.16f, 0.12f), rotation);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                steel.AddBox(position + across * (side * (width * 0.5f + 0.32f)) + direction * 0.1f + Vector3.up * 1.2f,
+                    new Vector3(0.16f, 2.4f, 0.16f), rotation);
+                signs.AddBox(position + across * (side * (width * 0.5f - 0.12f)) + direction * (depth * 0.5f + 0.08f) + Vector3.up * 2.4f,
+                    new Vector3(0.55f, 0.85f, 0.08f), rotation);
+            }
+            for (int vent = -2; vent <= 2; vent++)
+            {
+                steel.AddBox(position + across * (vent * 0.75f) + Vector3.up * (buildingHeight + 2.28f) + direction * 0.15f,
+                    new Vector3(0.38f, 0.08f, 0.38f), rotation);
+            }
+
+            if (isBase)
+            {
+                // Base terminal: ticket kiosk, entrance canopy, loading signage and roadside apron.
+                signs.AddBox(position - direction * (depth * 0.5f + 2.9f) + Vector3.up * 2.9f,
+                    new Vector3(3.8f, 1.15f, 0.12f), rotation);
+                for (int canopySide = -1; canopySide <= 1; canopySide += 2)
+                    steel.AddBox(position + across * (canopySide * (width * 0.5f - 0.4f)) - direction * (depth * 0.5f + 1.2f) + Vector3.up * 3.5f,
+                        new Vector3(0.16f, 2.8f, 0.16f), rotation);
+                for (int lamp = -2; lamp <= 2; lamp++)
+                    signs.AddCylinder(position + across * lamp * 1.35f - direction * (depth * 0.5f + 1.75f) + Vector3.up * 3.15f,
+                        0.12f, 0.08f, 12, Quaternion.FromToRotation(Vector3.up, direction));
+            }
+            else
+            {
+                // Summit terminal: high snow-cap, weather station and unloading gantry marker.
+                concrete.AddBox(position + Vector3.up * (buildingHeight + 2.55f),
+                    new Vector3(width * 0.82f, 0.18f, depth * 0.82f), rotation);
+                steel.AddCylinder(position + across * (width * 0.42f) + Vector3.up * (buildingHeight + 2.8f),
+                    0.08f, 2.3f, 10);
+                signs.AddBox(position + across * (width * 0.42f) + Vector3.up * (buildingHeight + 4.0f),
+                    new Vector3(0.72f, 0.46f, 0.12f), rotation);
+            }
 
             if (isBase)
             {
@@ -1157,10 +1316,21 @@ namespace AlpineResort.Game
             }
             // Safety bar, hanger arm and grip housing.
             builder.AddBox(new Vector3(0f, 0.86f, 0.52f), new Vector3(width + 0.05f, 0.1f, 0.1f));
-            builder.AddCylinder(new Vector3(0f, 0.1f, 0f), 0.12f, 2.2f, 10);
+            builder.AddCylinder(new Vector3(0f, 0.1f, 0f), 0.12f, 2.2f, 12);
             builder.AddBox(new Vector3(0f, 2.15f, 0f), new Vector3(0.55f, 0.4f, 0.9f));
-            builder.AddCylinder(new Vector3(0f, 2.0f, -0.55f), 0.07f, 1.0f, 8);
-            return builder.ToMesh(seats > 2 ? "Quad chair" : "Double chair");
+            builder.AddCylinder(new Vector3(0f, 2.0f, -0.55f), 0.07f, 1.0f, 12);
+            builder.AddCylinder(new Vector3(0f, 2.42f, 0f), 0.16f, 0.18f, 16,
+                Quaternion.FromToRotation(Vector3.up, Vector3.right));
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int seat = 0; seat < seats; seat++)
+                {
+                    float x = -width * 0.5f + width * (seat + 0.5f) / seats;
+                    builder.AddCylinder(new Vector3(x, 0.14f, -0.58f), 0.025f, 0.08f, 8);
+                    builder.AddBox(new Vector3(x, 0.25f, 0.58f), new Vector3(Mathf.Max(0.08f, width / seats * 0.18f), 0.035f, 0.38f));
+                }
+            }
+            return builder.ToMesh(seats > 2 ? "Quad chair" : "Double chair", 100000);
         }
 
         private Mesh BuildGondolaMesh()
@@ -1179,11 +1349,21 @@ namespace AlpineResort.Game
             builder.AddBox(new Vector3(0f, 0.44f, -0.55f), new Vector3(1.9f, 0.18f, 0.7f));
             builder.AddBox(new Vector3(0f, 0.44f, 0.55f), new Vector3(1.9f, 0.18f, 0.7f));
             builder.AddBox(new Vector3(0f, 0.75f, 1.4f), new Vector3(1.7f, 1.1f, 0.08f));
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int mullion = -2; mullion <= 2; mullion++)
+                    builder.AddBox(new Vector3(side * 1.12f, 0.95f, mullion * 0.5f), new Vector3(0.045f, 1.32f, 0.035f));
+                builder.AddCylinder(new Vector3(side * 0.96f, 0.08f, 1.08f), 0.035f, 0.24f, 8);
+            }
+            for (int rib = -3; rib <= 3; rib++)
+                builder.AddBox(new Vector3(rib * 0.32f, 1.73f, 0f), new Vector3(0.035f, 0.035f, 2.45f));
+            builder.AddBox(new Vector3(-0.82f, 1.58f, 1.34f), new Vector3(0.18f, 0.56f, 0.08f));
+            builder.AddBox(new Vector3(0.82f, 1.58f, -1.34f), new Vector3(0.18f, 0.56f, 0.08f));
             // Hanger and grip.
             builder.AddCylinder(new Vector3(0f, 1.9f, 0f), 0.1f, 1.4f, 8);
             builder.AddBox(new Vector3(0f, 3.3f, 0f), new Vector3(0.55f, 0.4f, 0.9f));
             builder.AddBox(new Vector3(0f, 3.6f, 0f), new Vector3(0.9f, 0.18f, 0.28f));
-            return builder.ToMesh("Gondola cabin");
+            return builder.ToMesh("Gondola cabin", 100000);
         }
 
         private Mesh BuildTBarMesh()
@@ -1196,7 +1376,7 @@ namespace AlpineResort.Game
             builder.AddBox(new Vector3(1.25f, 2.0f, 0f), new Vector3(0.16f, 0.3f, 0.16f));
             builder.AddBox(new Vector3(-0.55f, 0.32f, 0.15f), new Vector3(0.7f, 0.08f, 0.5f));
             builder.AddBox(new Vector3(0.55f, 0.32f, 0.15f), new Vector3(0.7f, 0.08f, 0.5f));
-            return builder.ToMesh("T-bar");
+            return builder.ToMesh("T-bar", 100000);
         }
 
         private Mesh CarrierMeshFor(LiftKind kind)
@@ -1220,17 +1400,55 @@ namespace AlpineResort.Game
         private Mesh BuildSkierMesh()
         {
             MeshBuilder builder = new MeshBuilder();
-            // Skis
-            builder.AddBox(new Vector3(-0.22f, 0.04f, 0.15f), new Vector3(0.12f, 0.05f, 1.7f));
-            builder.AddBox(new Vector3(0.22f, 0.04f, 0.15f), new Vector3(0.12f, 0.05f, 1.7f));
-            // Body, leaning forward slightly
-            builder.AddBox(new Vector3(0f, 0.75f, 0.05f), new Vector3(0.54f, 1.05f, 0.42f));
-            // Arms
-            builder.AddBox(new Vector3(-0.38f, 0.85f, 0.15f), new Vector3(0.16f, 0.7f, 0.16f));
-            builder.AddBox(new Vector3(0.38f, 0.85f, 0.15f), new Vector3(0.16f, 0.7f, 0.16f));
-            // Helmet
-            builder.AddBox(new Vector3(0f, 1.5f, 0.02f), new Vector3(0.42f, 0.4f, 0.44f));
-            return builder.ToMesh("Skier");
+            // Skis, bindings and ski tips.
+            builder.AddBox(new Vector3(-0.22f, 0.04f, 0.15f), new Vector3(0.12f, 0.05f, 1.75f));
+            builder.AddBox(new Vector3(0.22f, 0.04f, 0.15f), new Vector3(0.12f, 0.05f, 1.75f));
+            builder.AddBox(new Vector3(-0.22f, 0.11f, -0.05f), new Vector3(0.18f, 0.08f, 0.24f));
+            builder.AddBox(new Vector3(0.22f, 0.11f, -0.05f), new Vector3(0.18f, 0.08f, 0.24f));
+            // Boots and trousers.
+            builder.AddBox(new Vector3(-0.22f, 0.28f, 0f), new Vector3(0.24f, 0.38f, 0.34f));
+            builder.AddBox(new Vector3(0.22f, 0.28f, 0f), new Vector3(0.24f, 0.38f, 0.34f));
+            builder.AddBox(new Vector3(-0.16f, 0.54f, 0.08f), new Vector3(0.18f, 0.55f, 0.22f));
+            builder.AddBox(new Vector3(0.16f, 0.54f, 0.08f), new Vector3(0.18f, 0.55f, 0.22f));
+            // Jacket, gloves and bent arms.
+            builder.AddBox(new Vector3(0f, 0.82f, 0.05f), new Vector3(0.54f, 0.92f, 0.42f));
+            builder.AddBox(new Vector3(-0.38f, 0.82f, 0.18f), new Vector3(0.16f, 0.68f, 0.16f));
+            builder.AddBox(new Vector3(0.38f, 0.82f, 0.18f), new Vector3(0.16f, 0.68f, 0.16f));
+            builder.AddBox(new Vector3(-0.46f, 0.48f, 0.42f), new Vector3(0.14f, 0.14f, 0.14f));
+            builder.AddBox(new Vector3(0.46f, 0.48f, 0.42f), new Vector3(0.14f, 0.14f, 0.14f));
+            // Poles and grips.
+            builder.AddCylinder(new Vector3(-0.48f, 0.48f, 0.52f), 0.018f, 1.2f, 8);
+            builder.AddCylinder(new Vector3(0.48f, 0.48f, 0.52f), 0.018f, 1.2f, 8);
+            builder.AddCylinder(new Vector3(-0.48f, 1.08f, 0.52f), 0.05f, 0.08f, 10);
+            builder.AddCylinder(new Vector3(0.48f, 1.08f, 0.52f), 0.05f, 0.08f, 10);
+            // Helmet, goggles, face opening and backpack.
+            builder.AddCylinder(new Vector3(0f, 1.5f, 0.02f), 0.28f, 0.34f, 16);
+            builder.AddBox(new Vector3(0f, 1.51f, -0.23f), new Vector3(0.38f, 0.12f, 0.035f));
+            builder.AddBox(new Vector3(0f, 1.38f, -0.25f), new Vector3(0.22f, 0.07f, 0.035f));
+            builder.AddBox(new Vector3(0f, 0.95f, 0.36f), new Vector3(0.36f, 0.46f, 0.16f));
+            builder.AddBox(new Vector3(-0.19f, 1.12f, 0.36f), new Vector3(0.04f, 0.42f, 0.04f));
+            builder.AddBox(new Vector3(0.19f, 1.12f, 0.36f), new Vector3(0.04f, 0.42f, 0.04f));
+            return builder.ToMesh("Skier", 100000);
+        }
+
+        private Mesh BuildChairPassengerMesh()
+        {
+            MeshBuilder builder = new MeshBuilder();
+            // Seated skier on a detachable chair, with skis folded forward.
+            builder.AddBox(new Vector3(0f, -0.18f, 0.2f), new Vector3(0.42f, 0.18f, 0.62f));
+            builder.AddBox(new Vector3(-0.18f, -0.62f, 0.3f), new Vector3(0.16f, 0.75f, 0.18f));
+            builder.AddBox(new Vector3(0.18f, -0.62f, 0.3f), new Vector3(0.16f, 0.75f, 0.18f));
+            builder.AddBox(new Vector3(-0.18f, -0.98f, 0.58f), new Vector3(0.24f, 0.12f, 0.62f));
+            builder.AddBox(new Vector3(0.18f, -0.98f, 0.58f), new Vector3(0.24f, 0.12f, 0.62f));
+            builder.AddBox(new Vector3(0f, 0.28f, 0.05f), new Vector3(0.52f, 0.82f, 0.38f));
+            builder.AddBox(new Vector3(-0.38f, 0.15f, 0.2f), new Vector3(0.14f, 0.58f, 0.14f));
+            builder.AddBox(new Vector3(0.38f, 0.15f, 0.2f), new Vector3(0.14f, 0.58f, 0.14f));
+            builder.AddBox(new Vector3(-0.43f, -0.12f, 0.32f), new Vector3(0.12f, 0.12f, 0.12f));
+            builder.AddBox(new Vector3(0.43f, -0.12f, 0.32f), new Vector3(0.12f, 0.12f, 0.12f));
+            builder.AddCylinder(new Vector3(0f, 0.82f, 0.02f), 0.27f, 0.32f, 16);
+            builder.AddBox(new Vector3(0f, 0.82f, -0.22f), new Vector3(0.38f, 0.11f, 0.035f));
+            builder.AddBox(new Vector3(0f, 0.5f, 0.29f), new Vector3(0.34f, 0.38f, 0.14f));
+            return builder.ToMesh("Chairlift passenger", 100000);
         }
 
         private void BuildBaseArea()
@@ -1483,6 +1701,16 @@ namespace AlpineResort.Game
                     continue;
                 }
                 AnimateAgent(agent, delta, sim);
+                if (agent.Leash != null)
+                {
+                    Vector3 parentPoint = agent.LeashTarget != null
+                        ? agent.LeashTarget.position + Vector3.up * 1.15f
+                        : agent.Transform.position + Vector3.up;
+                    Vector3 childPoint = agent.Transform.position + Vector3.up * 0.9f;
+                    agent.Leash.SetPosition(0, parentPoint);
+                    agent.Leash.SetPosition(1, Vector3.Lerp(parentPoint, childPoint, 0.55f) + Vector3.up * 0.18f);
+                    agent.Leash.SetPosition(2, childPoint);
+                }
             }
         }
 
@@ -1502,27 +1730,61 @@ namespace AlpineResort.Game
                 return false;
 
             RunVisual chosen = _usableRunScratch[_random.Next(_usableRunScratch.Count)];
-            int style = _random.Next(6);
-            GameObject agentObject = AcquireSkierObject(style);
-            SkierAgent agent = new SkierAgent
+            int familyId = _random.Next(1000000);
+            bool family = _random.NextDouble() < 0.16f;
+            int familySize = family ? (_random.NextDouble() < 0.18f ? 3 : 2) : 1;
+
+            Transform parentTransform = null;
+            for (int role = 0; role < familySize; role++)
             {
-                Transform = agentObject.transform,
-                Run = chosen,
-                State = 0,
-                Progress = (float)_random.NextDouble() * 0.8f,
-                Speed = Mathf.Lerp(24f, 38f, (float)chosen.Run.Difficulty) * (0.85f + (float)_random.NextDouble() * 0.3f),
-                Lane = (float)(_random.NextDouble() - 0.5) * chosen.Width * 0.55f,
-                Style = style
-            };
-            agent.Transform.localScale = style == 1 ? new Vector3(0.82f, 0.82f, 0.82f)
-                : style == 4 ? new Vector3(1.12f, 1.08f, 1.12f) : Vector3.one;
-            agent.Transform.position = SampleRun(chosen, agent.Progress, agent.Lane);
-            agent.Transform.rotation = Quaternion.Euler(0f, _random.Next(360), 0f);
-            _agents.Add(agent);
+                int style = _random.Next(_jackets.Length);
+                int seed = _random.Next(1000000);
+                GameObject agentObject = AcquireSkierObject(style, seed, role);
+                float roleLane = role == 0 ? 0f : (role % 2 == 1 ? 0.72f : -0.72f);
+                SkierAgent agent = new SkierAgent
+                {
+                    Transform = agentObject.transform,
+                    Run = chosen,
+                    State = 0,
+                    Progress = (float)_random.NextDouble() * 0.8f,
+                    Speed = Mathf.Lerp(24f, 38f, (float)chosen.Run.Difficulty) * (0.85f + (float)_random.NextDouble() * 0.3f),
+                    Lane = (float)(_random.NextDouble() - 0.5) * chosen.Width * 0.55f + roleLane,
+                    Style = style,
+                    Seed = seed,
+                    FamilyId = family ? familyId : -1,
+                    FamilyRole = role
+                };
+
+                float heightScale = role == 0
+                    ? Mathf.Lerp(0.92f, 1.12f, (float)_random.NextDouble())
+                    : Mathf.Lerp(0.58f, 0.76f, (float)_random.NextDouble());
+                float bodyScale = Mathf.Lerp(0.88f, 1.16f, (float)_random.NextDouble());
+                agent.Transform.localScale = new Vector3(bodyScale, heightScale, bodyScale);
+                agent.Transform.position = SampleRun(chosen, agent.Progress, agent.Lane);
+                agent.Transform.rotation = Quaternion.Euler(0f, _random.Next(360), 0f);
+
+                if (role > 0)
+                {
+                    agent.Speed *= 0.82f;
+                    agent.LeashTarget = parentTransform;
+                    agent.Leash = CreateSkiLeash(agentObject.transform);
+                }
+                else
+                {
+                    parentTransform = agentObject.transform;
+                }
+
+                _agents.Add(agent);
+            }
             return true;
         }
 
         private GameObject AcquireSkierObject(int style)
+        {
+            return AcquireSkierObject(style, 0, 0);
+        }
+
+        private GameObject AcquireSkierObject(int style, int seed, int role)
         {
             while (_skierPool.Count > 0)
             {
@@ -1531,18 +1793,113 @@ namespace AlpineResort.Game
                     continue;
                 pooled.SetActive(true);
                 pooled.GetComponent<MeshRenderer>().sharedMaterial = _jackets[style % _jackets.Length];
+                ConfigureSkierLook(pooled, style, seed, role);
                 return pooled;
             }
 
             GameObject created = MeshKit.Create("Skier", _skierMesh, _jackets[style % _jackets.Length], _crowdRoot);
             created.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            ConfigureSkierLook(created, style, seed, role);
             return created;
+        }
+
+        private void ConfigureSkierLook(GameObject skier, int style, int seed, int role)
+        {
+            Transform oldLook = skier.transform.Find("Skier look");
+            if (oldLook != null)
+                Destroy(oldLook.gameObject);
+
+            System.Random lookRandom = new System.Random(seed);
+            GameObject look = new GameObject("Skier look");
+            look.transform.SetParent(skier.transform, false);
+
+            Color[] helmetColors =
+            {
+                new Color(0.98f, 0.74f, 0.12f), new Color(0.12f, 0.42f, 0.86f),
+                new Color(0.9f, 0.22f, 0.26f), new Color(0.18f, 0.78f, 0.58f),
+                new Color(0.82f, 0.82f, 0.86f), new Color(0.18f, 0.18f, 0.22f)
+            };
+            Material helmet = MeshKit.Lit(helmetColors[lookRandom.Next(helmetColors.Length)], 0.52f, 0.12f);
+            Material goggles = MeshKit.Lit(new Color(0.035f, 0.075f, 0.12f), 0.82f, 0.08f);
+
+            AddSkierPrimitive(look.transform, PrimitiveType.Sphere, new Vector3(0f, 1.69f, 0f),
+                new Vector3(0.32f, 0.16f, 0.31f), helmet);
+            AddSkierPrimitive(look.transform, PrimitiveType.Cube, new Vector3(0f, 1.61f, -0.265f),
+                new Vector3(0.38f, 0.09f, 0.025f), goggles);
+
+            if (lookRandom.Next(4) != 0)
+            {
+                Color packColor = _jackets[(style + 3) % _jackets.Length].color;
+                AddSkierPrimitive(look.transform, PrimitiveType.Cube, new Vector3(0f, 0.92f, 0.37f),
+                    new Vector3(0.34f, 0.42f, 0.14f), MeshKit.Lit(packColor, 0.16f));
+                for (int strap = -1; strap <= 1; strap += 2)
+                    AddSkierPrimitive(look.transform, PrimitiveType.Cube, new Vector3(strap * 0.18f, 1.04f, 0.36f),
+                        new Vector3(0.035f, 0.38f, 0.025f), MeshKit.Lit(new Color(0.12f, 0.12f, 0.13f), 0.3f));
+            }
+
+            if (lookRandom.Next(3) != 0)
+            {
+                Material pole = MeshKit.Lit(new Color(0.42f, 0.48f, 0.52f), 0.58f, 0.72f);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    AddSkierPrimitive(look.transform, PrimitiveType.Cylinder, new Vector3(side * 0.48f, 0.72f, 0.48f),
+                        new Vector3(0.018f, 0.68f, 0.018f), pole);
+                    AddSkierPrimitive(look.transform, PrimitiveType.Sphere, new Vector3(side * 0.48f, 0.35f, 0.48f),
+                        new Vector3(0.08f, 0.025f, 0.08f), pole);
+                }
+            }
+
+            if (role > 0)
+            {
+                AddSkierPrimitive(look.transform, PrimitiveType.Cylinder, new Vector3(0f, 0.58f, 0.36f),
+                    new Vector3(0.11f, 0.035f, 0.11f), helmet);
+                AddSkierPrimitive(look.transform, PrimitiveType.Cube, new Vector3(0f, 0.62f, 0.38f),
+                    new Vector3(0.04f, 0.16f, 0.04f), goggles);
+            }
+        }
+
+        private static void AddSkierPrimitive(Transform parent, PrimitiveType type, Vector3 position, Vector3 scale, Material material)
+        {
+            GameObject part = GameObject.CreatePrimitive(type);
+            part.name = "Skier gear";
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = position;
+            part.transform.localScale = scale;
+            Collider collider = part.GetComponent<Collider>();
+            if (collider != null)
+                Destroy(collider);
+            Renderer renderer = part.GetComponent<Renderer>();
+            if (renderer != null)
+                renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+        }
+
+        private LineRenderer CreateSkiLeash(Transform child)
+        {
+            GameObject leashObject = new GameObject("Child ski leash");
+            leashObject.transform.SetParent(_crowdRoot, false);
+            LineRenderer line = leashObject.AddComponent<LineRenderer>();
+            line.positionCount = 3;
+            line.useWorldSpace = true;
+            line.widthMultiplier = 1f;
+            line.startWidth = 0.035f;
+            line.endWidth = 0.025f;
+            line.numCapVertices = 4;
+            line.sharedMaterial = MeshKit.Unlit(new Color(0.98f, 0.48f, 0.12f, 0.9f));
+            line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return line;
         }
 
         private void ReturnAgentToPool(SkierAgent agent)
         {
             if (agent == null || agent.Transform == null)
                 return;
+            if (agent.Leash != null)
+            {
+                Destroy(agent.Leash.gameObject);
+                agent.Leash = null;
+            }
+            agent.LeashTarget = null;
             GameObject skier = agent.Transform.gameObject;
             skier.SetActive(false);
             skier.transform.SetParent(_crowdRoot, false);

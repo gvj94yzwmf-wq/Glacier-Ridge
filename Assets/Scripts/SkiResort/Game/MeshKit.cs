@@ -130,6 +130,62 @@ namespace AlpineResort.Game
             AddCone(baseCenter, radius, height, segments, Quaternion.identity);
         }
 
+        public Mesh ToMesh(string name, int minimumTriangleCount)
+        {
+            EnsureMinimumTriangleCount(minimumTriangleCount);
+            return ToMesh(name);
+        }
+
+        private void EnsureMinimumTriangleCount(int minimumTriangleCount)
+        {
+            if (minimumTriangleCount <= 0)
+                return;
+
+            while (Triangles.Count / 3 < minimumTriangleCount)
+            {
+                int oldTriangleCount = Triangles.Count;
+                var oldTriangles = new List<int>(Triangles);
+                var midpointCache = new Dictionary<long, int>();
+                var denseTriangles = new List<int>(oldTriangleCount * 4);
+                bool hasColors = Colors.Count == Vertices.Count;
+
+                for (int i = 0; i < oldTriangleCount; i += 3)
+                {
+                    int ia = oldTriangles[i];
+                    int ib = oldTriangles[i + 1];
+                    int ic = oldTriangles[i + 2];
+                    int iab = GetMidpoint(ia, ib, midpointCache, hasColors);
+                    int ibc = GetMidpoint(ib, ic, midpointCache, hasColors);
+                    int ica = GetMidpoint(ic, ia, midpointCache, hasColors);
+
+                    denseTriangles.Add(ia); denseTriangles.Add(iab); denseTriangles.Add(ica);
+                    denseTriangles.Add(iab); denseTriangles.Add(ib); denseTriangles.Add(ibc);
+                    denseTriangles.Add(ica); denseTriangles.Add(ibc); denseTriangles.Add(ic);
+                    denseTriangles.Add(iab); denseTriangles.Add(ibc); denseTriangles.Add(ica);
+                }
+
+                Triangles.Clear();
+                Triangles.AddRange(denseTriangles);
+            }
+        }
+
+        private int GetMidpoint(int indexA, int indexB, Dictionary<long, int> cache, bool hasColors)
+        {
+            int low = Mathf.Min(indexA, indexB);
+            int high = Mathf.Max(indexA, indexB);
+            long key = ((long)low << 32) | (uint)high;
+            if (cache.TryGetValue(key, out int midpointIndex))
+                return midpointIndex;
+
+            midpointIndex = Vertices.Count;
+            Vertices.Add((Vertices[indexA] + Vertices[indexB]) * 0.5f);
+            Uvs.Add((Uvs[indexA] + Uvs[indexB]) * 0.5f);
+            if (hasColors)
+                Colors.Add(Color.Lerp(Colors[indexA], Colors[indexB], 0.5f));
+            cache.Add(key, midpointIndex);
+            return midpointIndex;
+        }
+
         public Mesh ToMesh(string name)
         {
             Mesh mesh = new Mesh();

@@ -175,8 +175,7 @@ namespace AlpineResort.Game
         public AlpineTerrain Terrain;
         public OrbitCamera Orbit;
         public SkiPlayer Skier;
-        public IResortHud Hud;
-        public bool UsesLegacyHud { get; private set; }
+        public ResortHud Hud;
         public Camera GameCamera;
 
         public float DaySeconds = 16f;
@@ -601,53 +600,19 @@ namespace AlpineResort.Game
             CreateSnowfall();
             CreateCloudCover();
 
-            CreateHud();
-        }
-
-        private void CreateHud()
-        {
-            bool legacy = PlayerPrefs.GetInt("gr_hud_legacy", 0) != 0;
-            UsesLegacyHud = legacy;
-            if (legacy)
-            {
-                ResortHud fallback = gameObject.AddComponent<ResortHud>();
-                fallback.Game = this;
-                Hud = fallback;
-                fallback.ResetUi();
-                return;
-            }
-
-            ResortHudUgui hud = gameObject.AddComponent<ResortHudUgui>();
-            hud.Game = this;
-            Hud = hud;
-        }
-
-        public void UseFallbackHud(string reason)
-        {
-            if (Hud is ResortHud)
-                return;
-
-            MonoBehaviour old = Hud as MonoBehaviour;
-            if (old != null)
-                Destroy(old);
-
-            ResortHud fallback = gameObject.AddComponent<ResortHud>();
-            fallback.Game = this;
-            fallback.ResetUi();
-            Hud = fallback;
-            UsesLegacyHud = true;
-
-            string detail = string.IsNullOrEmpty(reason) ? "unknown error" : reason;
-            SetStatus("HUD error: " + detail + " - running the legacy HUD.", 20f);
+            if (Hud == null)
+                Hud = GetComponent<ResortHud>();
+            if (Hud == null)
+                Hud = gameObject.AddComponent<ResortHud>();
+            Hud.Game = this;
+            Hud.ResetForSlot(AlpineTerrain.ActiveProfile);
         }
 
         private void ConfigurePresentationQuality()
         {
-            MeshKit.SetDetailLevel(GraphicsPreset);
-            AlpineTerrain.SetDetailLevel(GraphicsPreset);
             float shadowDistance = GraphicsPreset == 0 ? 720f : GraphicsPreset == 1 ? 1120f : 1500f;
-            int shadowMapSize = GraphicsPreset == 0 ? 1024 : 2048;
-            int cascades = GraphicsPreset == 0 ? 1 : 2;
+            int shadowMapSize = GraphicsPreset == 0 ? 1024 : GraphicsPreset == 1 ? 2048 : 4096;
+            int cascades = GraphicsPreset == 0 ? 2 : 4;
             int antiAliasing = GraphicsPreset == 0 ? 2 : 4;
             QualitySettings.shadowDistance = shadowDistance;
             QualitySettings.shadowResolution = GraphicsPreset == 0 ? UnityEngine.ShadowResolution.Medium : GraphicsPreset == 1 ? UnityEngine.ShadowResolution.High : UnityEngine.ShadowResolution.VeryHigh;
@@ -664,20 +629,11 @@ namespace AlpineResort.Game
             pipeline.shadowCascadeCount = cascades;
             pipeline.mainLightShadowmapResolution = shadowMapSize;
             pipeline.msaaSampleCount = antiAliasing;
-            pipeline.supportsCameraDepthTexture = GraphicsPreset == 2;
-            pipeline.supportsCameraOpaqueTexture = false;
 
             UniversalAdditionalCameraData cameraData = GameCamera.GetUniversalAdditionalCameraData();
             cameraData.renderPostProcessing = true;
-            cameraData.requiresDepthTexture = GraphicsPreset == 2;
-            cameraData.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            cameraData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
             cameraData.antialiasingQuality = AntialiasingQuality.High;
-            QualitySettings.lodBias = GraphicsPreset == 0 ? 1f : GraphicsPreset == 1 ? 1.35f : 1.8f;
-            QualitySettings.anisotropicFiltering = GraphicsPreset == 0
-                ? AnisotropicFiltering.Disable
-                : GraphicsPreset == 1
-                    ? AnisotropicFiltering.Enable
-                    : AnisotropicFiltering.ForceEnable;
         }
 
         public void SetGraphicsPreset(int preset)
@@ -736,23 +692,23 @@ namespace AlpineResort.Game
             volume.profile = ScriptableObject.CreateInstance<VolumeProfile>();
 
             ColorAdjustments color = volume.profile.Add<ColorAdjustments>(true);
-            color.postExposure.Override(0.12f);
-            color.contrast.Override(14f);
-            color.saturation.Override(10f);
+            color.postExposure.Override(0.1f);
+            color.contrast.Override(12f);
+            color.saturation.Override(8f);
             color.colorFilter.Override(new Color(0.96f, 0.985f, 1f, 1f));
 
             Tonemapping tonemapping = volume.profile.Add<Tonemapping>(true);
             tonemapping.mode.Override(TonemappingMode.ACES);
 
             Bloom bloom = volume.profile.Add<Bloom>(true);
-            bloom.threshold.Override(1.18f);
-            bloom.intensity.Override(0.28f);
-            bloom.scatter.Override(0.62f);
+            bloom.threshold.Override(1.25f);
+            bloom.intensity.Override(0.22f);
+            bloom.scatter.Override(0.58f);
             bloom.tint.Override(new Color(0.78f, 0.88f, 1f, 1f));
 
             Vignette vignette = volume.profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.14f);
-            vignette.smoothness.Override(0.78f);
+            vignette.intensity.Override(0.12f);
+            vignette.smoothness.Override(0.72f);
             vignette.rounded.Override(true);
 
             FilmGrain grain = volume.profile.Add<FilmGrain>(true);
@@ -769,13 +725,13 @@ namespace AlpineResort.Game
                 Material sky = new Material(skyShader);
                 sky.name = "Alpine sky";
                 if (sky.HasProperty("_SkyTint"))
-                    sky.SetColor("_SkyTint", new Color(0.30f, 0.50f, 0.78f));
+                    sky.SetColor("_SkyTint", new Color(0.34f, 0.55f, 0.82f));
                 if (sky.HasProperty("_GroundColor"))
-                    sky.SetColor("_GroundColor", new Color(0.68f, 0.74f, 0.84f));
+                    sky.SetColor("_GroundColor", new Color(0.72f, 0.78f, 0.86f));
                 if (sky.HasProperty("_AtmosphereThickness"))
-                    sky.SetFloat("_AtmosphereThickness", 1.05f);
+                    sky.SetFloat("_AtmosphereThickness", 0.82f);
                 if (sky.HasProperty("_Exposure"))
-                    sky.SetFloat("_Exposure", 1.18f);
+                    sky.SetFloat("_Exposure", 1.28f);
                 if (sky.HasProperty("_SunDisk"))
                     sky.SetFloat("_SunDisk", 2f);
                 if (sky.HasProperty("_SunSize"))
@@ -784,9 +740,9 @@ namespace AlpineResort.Game
             }
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.58f, 0.70f, 0.88f);
-            RenderSettings.ambientEquatorColor = new Color(0.58f, 0.66f, 0.76f);
-            RenderSettings.ambientGroundColor = new Color(0.30f, 0.36f, 0.44f);
+            RenderSettings.ambientSkyColor = new Color(0.54f, 0.66f, 0.84f);
+            RenderSettings.ambientEquatorColor = new Color(0.55f, 0.62f, 0.72f);
+            RenderSettings.ambientGroundColor = new Color(0.33f, 0.39f, 0.48f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(0.75f, 0.82f, 0.92f);
@@ -810,7 +766,7 @@ namespace AlpineResort.Game
             main.startSizeY = new ParticleSystem.MinMaxCurve(72f, 138f);
             main.startSizeZ = 1f;
             main.startColor = Color.white;
-            main.maxParticles = GraphicsPreset == 0 ? 24 : GraphicsPreset == 1 ? 48 : 72;
+            main.maxParticles = 72;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.gravityModifier = 0f;
 
@@ -943,7 +899,7 @@ namespace AlpineResort.Game
             main.startLifetime = 9f;
             main.startSpeed = 3.2f;
             main.startSize = new ParticleSystem.MinMaxCurve(0.5f, 1.1f);
-            main.maxParticles = GraphicsPreset == 0 ? 900 : GraphicsPreset == 1 ? 1800 : 2600;
+            main.maxParticles = 4000;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.gravityModifier = 0.06f;
 
@@ -1975,7 +1931,7 @@ namespace AlpineResort.Game
 #else
             Vector2 screen = Input.mousePosition;
 #endif
-            return Hud != null && Hud.PointerOverUi;
+            return Hud.IsPointerOverUiAt(screen);
         }
 
         private void CommitBuild(Vector3 second)

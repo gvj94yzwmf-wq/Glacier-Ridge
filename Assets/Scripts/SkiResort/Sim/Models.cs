@@ -14,8 +14,6 @@ namespace AlpineResort.Sim
         public double RelativeHumidity, WindSpeedKph;
         public int Day, CalendarDay, SeasonsCompleted, Staff, GroomerUnits, ResearchDays;
         public bool Bankruptcy, SeasonComplete, SeasonReviewPending, SnowmakingEnabled, SeasonClosedByPlayer;
-        public bool BoardMeetingPending;
-        public int BoardMeetingMonth, BoardGroomingLevel, BoardSnowmakingLevel, BoardLiftLevel, BoardStaffLevel;
         public bool SeasonChallengeServedRun;
         public bool StaffResearchOfferUsed;
         public Run[] Runs;

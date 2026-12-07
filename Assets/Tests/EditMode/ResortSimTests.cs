@@ -24,19 +24,6 @@ namespace AlpineResort.Tests
         }
 
         [Test]
-        public void BoardMeetingAcceptsOneCClassUpgradeAndCloses()
-        {
-            var sim = NewResort();
-            sim.PrepareBoardMeeting();
-
-            Assert.That(sim.BoardMeetingPending, Is.True);
-            Assert.That(sim.AcceptBoardUpgrade("new_run"), Is.True);
-            Assert.That(sim.Runs.Count, Is.GreaterThan(0));
-            Assert.That(sim.BoardMeetingPending, Is.False);
-            Assert.That(sim.AcceptBoardUpgrade("new_lift"), Is.False);
-        }
-
-        [Test]
         public void DailyReportExplainsVisitorGroupsAndNextAction()
         {
             var sim = NewResort();

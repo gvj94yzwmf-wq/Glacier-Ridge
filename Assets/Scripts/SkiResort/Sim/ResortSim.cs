@@ -51,12 +51,6 @@ namespace AlpineResort.Sim
         public double SnowmakingWaterUsedTodayM3;
         public double SnowmakingProducedTodayCm;
         public int SnowmakingMachinesOperatingToday;
-        public bool BoardMeetingPending;
-        public int BoardMeetingMonth;
-        public int BoardGroomingLevel;
-        public int BoardSnowmakingLevel;
-        public int BoardLiftLevel;
-        public int BoardStaffLevel;
 
         public readonly List<Run> Runs = new List<Run>();
         public readonly List<Lift> Lifts = new List<Lift>();
@@ -128,9 +122,6 @@ namespace AlpineResort.Sim
                 SeasonBestEvent = SeasonBestEvent, SeasonWorstEvent = SeasonWorstEvent,
                 MarketingSpend = MarketingSpend, Staff = Staff, GroomerUnits = GroomerUnits,
                 SnowmakingEnabled = SnowmakingEnabled, SnowpackCm = SnowpackCm, CalendarDay = CalendarDay,
-                BoardMeetingPending = BoardMeetingPending, BoardMeetingMonth = BoardMeetingMonth,
-                BoardGroomingLevel = BoardGroomingLevel, BoardSnowmakingLevel = BoardSnowmakingLevel,
-                BoardLiftLevel = BoardLiftLevel, BoardStaffLevel = BoardStaffLevel,
                 SnowmakingWaterM3 = SnowmakingWaterM3, SnowmakingWaterCapacityM3 = SnowmakingWaterCapacityM3,
                 Runs = Runs.ToArray(), Lifts = Lifts.ToArray(),
                 PreCloseLiftIds = CaptureLiftIds(),
@@ -167,12 +158,6 @@ namespace AlpineResort.Sim
                 ? MathUtil.Clamp(state.SnowmakingWaterM3, 0.0, SnowmakingWaterCapacityM3) : 2600.0;
             TicketPrice = state.TicketPrice; MarketingSpend = state.MarketingSpend; Staff = state.Staff;
             GroomerUnits = state.GroomerUnits; SnowmakingEnabled = state.SnowmakingEnabled;
-            BoardMeetingPending = state.BoardMeetingPending;
-            BoardMeetingMonth = state.BoardMeetingMonth;
-            BoardGroomingLevel = state.BoardGroomingLevel;
-            BoardSnowmakingLevel = state.BoardSnowmakingLevel;
-            BoardLiftLevel = state.BoardLiftLevel;
-            BoardStaffLevel = state.BoardStaffLevel;
             Runs.Clear(); if (state.Runs != null) Runs.AddRange(state.Runs);
             for (int i = 0; i < Runs.Count; i++)
                 if (Runs[i].SnowDepthCm <= 0.0) Runs[i].SnowDepthCm = 85.0;
@@ -467,8 +452,7 @@ namespace AlpineResort.Sim
             {
                 if (Staff <= 0)
                     return 0.0;
-                double ratio = MathUtil.Clamp((double)Staff / Math.Max(1, RequiredStaff), 0.25, 1.25);
-                return MathUtil.Clamp(ratio * (1.0 + BoardStaffLevel * 0.04), 0.25, 1.25);
+                return MathUtil.Clamp((double)Staff / Math.Max(1, RequiredStaff), 0.25, 1.25);
             }
         }
 
@@ -840,68 +824,6 @@ namespace AlpineResort.Sim
             return true;
         }
 
-        public void PrepareBoardMeeting()
-        {
-            if (BoardMeetingPending)
-                return;
-            BoardMeetingMonth = Month;
-            BoardMeetingPending = Staff > 0;
-            if (BoardMeetingPending)
-                Message = "Board room meeting opened. " + Staff + " C-class staff members are presenting four proposals.";
-        }
-
-        public bool AcceptBoardUpgrade(string projectId)
-        {
-            if (!BoardMeetingPending)
-                return false;
-
-            string error;
-            bool accepted;
-            switch (projectId)
-            {
-                case "new_lift":
-                    accepted = TryBuildLift(LiftKind.Chair4, 10f, 180f, -318f, -347f,
-                        980.0, 152.0, true, out Lift lift, out error);
-                    if (accepted)
-                        Message = "Board approved: C-class staff funded the construction of " + lift.Name + ".";
-                    break;
-                case "new_run":
-                    accepted = TryBuildRun(-318f, -347f, -95f, 160f,
-                        980.0, 152.0, 22.0, true, out Run run, out error);
-                    if (accepted)
-                        Message = "Board approved: C-class staff opened " + run.Name + ", a new groomed piste.";
-                    break;
-                case "snow_cannons":
-                    accepted = TryBuildSnowCannon(-25f, 55f, SnowGunType.FanGun, true,
-                        out SnowCannon cannon, out error);
-                    if (!accepted)
-                        accepted = TryBuildSnowCannon(-25f, 55f, SnowGunType.Lance, true,
-                            out cannon, out error);
-                    if (accepted)
-                        Message = "Board approved: C-class staff installed a new snowmaking machine.";
-                    break;
-                case "facility":
-                    accepted = TryBuildFacility(FacilityKind.Rental, out error);
-                    if (!accepted)
-                        accepted = TryBuildFacility(FacilityKind.Restaurant, out error);
-                    if (accepted)
-                        Message = "Board approved: C-class staff built a new guest facility.";
-                    break;
-                default:
-                    return false;
-            }
-
-            if (!accepted)
-            {
-                Message = error;
-                return false;
-            }
-
-            BoardMeetingPending = false;
-            BoardMeetingMonth = 0;
-            return true;
-        }
-
         public bool TryBuyGroomer(out string error)
         {
             error = null;
@@ -1014,14 +936,13 @@ namespace AlpineResort.Sim
 
         public void Tick()
         {
-            if (Bankruptcy || SeasonReviewPending || BoardMeetingPending)
+            if (Bankruptcy || SeasonReviewPending)
                 return;
 
             // Off-season days still advance weather and the calendar, but the resort
             // is closed: operating bills and debt service wait until it reopens.
             bool offSeasonDay = SeasonComplete;
             int previousSeasonDay = SeasonDay;
-            int previousMonth = Month;
             double previousSnowpack = SnowpackCm;
             double previousReputation = Reputation;
             double previousChallengeProgress = ChallengeProgress;
@@ -1059,7 +980,7 @@ namespace AlpineResort.Sim
             {
                 liftOps[i] = LiftEngineering.PrepareDay(Lifts[i], Day, Weather.WindSpeedKph, StaffingRatio,
                     Tech.LiftThroughputBonus, hours, !offSeasonDay, Rng);
-                liftHourlyCapacity[i] = liftOps[i].HourlyCapacity * (1.0 + BoardLiftLevel * 0.05);
+                liftHourlyCapacity[i] = liftOps[i].HourlyCapacity;
                 liftEmergencyCost += liftOps[i].EmergencyCost;
             }
 
@@ -1363,8 +1284,6 @@ namespace AlpineResort.Sim
 
             if (previousSeasonDay == 365 && SeasonDay == 1)
                 CloseSeasonForReview();
-            if (Month != previousMonth)
-                PrepareBoardMeeting();
         }
 
         /// <summary>Immediately ends winter operations while the calendar continues through the off-season.</summary>
@@ -1676,7 +1595,7 @@ namespace AlpineResort.Sim
                 totalCost += cost;
                 groomedCount++;
                 slots--;
-                run.SnowQuality = MathUtil.Clamp(run.SnowQuality + 22.0 + BoardGroomingLevel * 3.0, 0.0, 100.0);
+                run.SnowQuality = MathUtil.Clamp(run.SnowQuality + 22.0, 0.0, 100.0);
                 run.SnowQuality = Math.Min(run.SnowQuality, 97.0);
                 run.LastGroomedDay = Day;
             }
@@ -1717,7 +1636,7 @@ namespace AlpineResort.Sim
                 double windEfficiency = MathUtil.Clamp(1.0 - Weather.WindSpeedKph / (spec.WindLimitKph * 1.75), 0.22, 1.0);
                 double elevationEfficiency = MathUtil.Clamp(0.96 + cannon.ElevationM / 2400.0 * 0.12, 0.9, 1.14);
                 double pressureUpgrade = cannon.Type == SnowGunType.FanGun && Tech.HighPressureFansUnlocked ? 1.25 : 1.0;
-                double production = spec.ProductionPerDayCm * temperatureEfficiency * windEfficiency * elevationEfficiency * pressureUpgrade * (1.0 + BoardSnowmakingLevel * 0.10);
+                double production = spec.ProductionPerDayCm * temperatureEfficiency * windEfficiency * elevationEfficiency * pressureUpgrade;
                 production = Math.Min(production, spec.MaxSnowStockCm - cannon.SnowStockCm);
                 double waterNeeded = production * spec.WaterPerSnowCm;
                 if (waterNeeded > SnowmakingWaterM3 && spec.WaterPerSnowCm > 0.0)

@@ -88,6 +88,7 @@ namespace AlpineResort.Sim
         };
     }
 
+    [Serializable]
     public sealed class Facility
     {
         public int Id;

@@ -2129,11 +2129,6 @@ namespace AlpineResort.Game
             return AcquireSkierObject(style, 0, 0, surface);
         }
 
-        private GameObject AcquireSkierObject(int style, int seed, int role)
-        {
-            return AcquireSkierObject(style, seed, role, SnowSurface.Packed);
-        }
-
         private GameObject AcquireSkierObject(int style, int seed, int role, SnowSurface surface)
         {
             while (_skierPool.Count > 0)

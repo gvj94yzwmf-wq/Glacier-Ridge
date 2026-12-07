@@ -60,7 +60,6 @@ namespace AlpineResort.Sim
 
         public readonly List<Run> Runs = new List<Run>();
         public readonly List<Lift> Lifts = new List<Lift>();
-        public readonly List<Facility> Facilities = new List<Facility>();
         public readonly List<SnowCannon> SnowCannons = new List<SnowCannon>();
         public readonly LoanBook Loans = new LoanBook();
         public readonly StockMarket Market = new StockMarket();
@@ -98,7 +97,6 @@ namespace AlpineResort.Sim
 
         private int _nextRunId = 1;
         private int _nextLiftId = 1;
-        private int _nextFacilityId = 1;
         private int _nextSnowCannonId = 1;
         private int _runNameIndex;
         private readonly Dictionary<int, bool> _preCloseLiftStates = new Dictionary<int, bool>();
@@ -134,7 +132,7 @@ namespace AlpineResort.Sim
                 BoardGroomingLevel = BoardGroomingLevel, BoardSnowmakingLevel = BoardSnowmakingLevel,
                 BoardLiftLevel = BoardLiftLevel, BoardStaffLevel = BoardStaffLevel,
                 SnowmakingWaterM3 = SnowmakingWaterM3, SnowmakingWaterCapacityM3 = SnowmakingWaterCapacityM3,
-                Runs = Runs.ToArray(), Lifts = Lifts.ToArray(), Facilities = Facilities.ToArray(),
+                Runs = Runs.ToArray(), Lifts = Lifts.ToArray(),
                 PreCloseLiftIds = CaptureLiftIds(),
                 PreCloseLiftOpen = CaptureLiftStates(),
                 PreCloseRunIds = CaptureRunIds(),
@@ -194,8 +192,6 @@ namespace AlpineResort.Sim
             _nextRunId = 1; for (int i = 0; i < Runs.Count; i++) _nextRunId = Math.Max(_nextRunId, Runs[i].Id + 1);
             _nextLiftId = 1; for (int i = 0; i < Lifts.Count; i++) _nextLiftId = Math.Max(_nextLiftId, Lifts[i].Id + 1);
             _nextSnowCannonId = 1; for (int i = 0; i < SnowCannons.Count; i++) _nextSnowCannonId = Math.Max(_nextSnowCannonId, SnowCannons[i].Id + 1);
-            Facilities.Clear(); if (state.Facilities != null) Facilities.AddRange(state.Facilities);
-            _nextFacilityId = 1; for (int i = 0; i < Facilities.Count; i++) _nextFacilityId = Math.Max(_nextFacilityId, Facilities[i].Id + 1);
             _runNameIndex = Runs.Count;
             Loans.RestoreState(state.Loans, state.CreditScore, state.LoanMessage);
             Market.Stocks.Clear(); if (state.Stocks != null) Market.Stocks.AddRange(state.Stocks);
@@ -461,7 +457,6 @@ namespace AlpineResort.Sim
                 for (int i = 0; i < Lifts.Count; i++)
                     required += Lifts[i].Spec.StaffRequired;
                 required += (GroomerUnits + Tech.ExtraGroomers) * 2;
-                required += FacilityStaff;
                 return required;
             }
         }
@@ -475,156 +470,6 @@ namespace AlpineResort.Sim
                 double ratio = MathUtil.Clamp((double)Staff / Math.Max(1, RequiredStaff), 0.25, 1.25);
                 return MathUtil.Clamp(ratio * (1.0 + BoardStaffLevel * 0.04), 0.25, 1.25);
             }
-        }
-
-        public int FacilityStaff
-        {
-            get
-            {
-                int total = 0;
-                for (int i = 0; i < Facilities.Count; i++)
-                    total += Facilities[i].StaffRequired;
-                return total;
-            }
-        }
-
-        public double FacilityRevenuePerGuest
-        {
-            get
-            {
-                double total = 0.0;
-                for (int i = 0; i < Facilities.Count; i++)
-                    total += Facilities[i].RevenuePerGuest;
-                return total;
-            }
-        }
-
-        public double FacilityUpkeep
-        {
-            get
-            {
-                double total = 0.0;
-                for (int i = 0; i < Facilities.Count; i++)
-                    total += Facilities[i].DailyUpkeep;
-                return total;
-            }
-        }
-
-        public double FacilityAppealBonus
-        {
-            get
-            {
-                double total = 0.0;
-                for (int i = 0; i < Facilities.Count; i++)
-                    total += Facilities[i].Spec.AppealBonus;
-                return total;
-            }
-        }
-
-        public bool TryBuildFacility(FacilityKind kind, out string error)
-        {
-            error = null;
-            if (!Tech.CanBuildFacility(kind))
-            {
-                error = FacilitySpec.Get(kind).Name + " needs the " + Tech.FacilityRequirementName(kind) + " unlock first.";
-                return false;
-            }
-            for (int i = 0; i < Facilities.Count; i++)
-            {
-                if (Facilities[i].Kind == kind)
-                {
-                    error = "You already run a " + FacilitySpec.Get(kind).Name + ".";
-                    return false;
-                }
-            }
-            if (Facilities.Count >= 6)
-            {
-                error = "The base area is full.";
-                return false;
-            }
-            FacilitySpec spec = FacilitySpec.Get(kind);
-            if (Cash < spec.Cost)
-            {
-                error = spec.Name + " costs " + LoanBook.FormatMoney(spec.Cost) + ".";
-                return false;
-            }
-            Cash -= spec.Cost;
-            Facilities.Add(new Facility
-            {
-                Id = _nextFacilityId++,
-                Kind = kind,
-                Slot = NextFacilitySlot(),
-                BuiltDay = Day
-            });
-            Message = "Opened " + spec.Name + " for " + LoanBook.FormatMoney(spec.Cost) + ".";
-            return true;
-        }
-
-        /// <summary>Level 2 adds 60% revenue for 25% more upkeep and two extra staff.</summary>
-        public bool TryUpgradeFacility(int facilityId, out string error)
-        {
-            error = null;
-            Facility facility = FindFacility(facilityId);
-            if (facility == null)
-            {
-                error = "Facility not found.";
-                return false;
-            }
-            if (facility.Level >= 2)
-            {
-                error = facility.Spec.Name + " is already upgraded.";
-                return false;
-            }
-            double cost = facility.UpgradeCost;
-            if (Cash < cost)
-            {
-                error = "Upgrading " + facility.Spec.Name + " costs " + LoanBook.FormatMoney(cost) + ".";
-                return false;
-            }
-            Cash -= cost;
-            facility.Level = 2;
-            Message = facility.Spec.Name + " upgraded to level 2 for " + LoanBook.FormatMoney(cost) + ".";
-            return true;
-        }
-
-        public bool TryRemoveFacility(int facilityId, out string error)
-        {
-            error = null;
-            for (int i = 0; i < Facilities.Count; i++)
-            {
-                if (Facilities[i].Id != facilityId)
-                    continue;
-                double refund = Facilities[i].Spec.Cost * 0.4;
-                Cash += refund;
-                Message = "Demolished " + Facilities[i].Spec.Name + " for " + LoanBook.FormatMoney(refund) + ".";
-                Facilities.RemoveAt(i);
-                return true;
-            }
-            error = "Facility not found.";
-            return false;
-        }
-
-        private int NextFacilitySlot()
-        {
-            bool[] used = new bool[6];
-            for (int i = 0; i < Facilities.Count; i++)
-            {
-                int slot = Facilities[i].Slot;
-                if (slot >= 0 && slot < used.Length)
-                    used[slot] = true;
-            }
-            for (int i = 0; i < used.Length; i++)
-                if (!used[i])
-                    return i;
-            return 0;
-        }
-
-        public Facility FindFacility(int id)
-        {
-            for (int i = 0; i < Facilities.Count; i++)
-                if (Facilities[i].Id == id)
-                    return Facilities[i];
-            return null;
         }
 
         // ---- Building --------------------------------------------------------
@@ -1005,6 +850,15 @@ namespace AlpineResort.Sim
                 Message = "Board room meeting opened. " + Staff + " C-class staff members are presenting four proposals.";
         }
 
+        public void DeclineBoardMeeting()
+        {
+            if (!BoardMeetingPending)
+                return;
+            BoardMeetingPending = false;
+            BoardMeetingMonth = 0;
+            Message = "Board proposals declined until next month.";
+        }
+
         public bool AcceptBoardUpgrade(string projectId)
         {
             if (!BoardMeetingPending)
@@ -1034,13 +888,6 @@ namespace AlpineResort.Sim
                             out cannon, out error);
                     if (accepted)
                         Message = "Board approved: C-class staff installed a new snowmaking machine.";
-                    break;
-                case "facility":
-                    accepted = TryBuildFacility(FacilityKind.Rental, out error);
-                    if (!accepted)
-                        accepted = TryBuildFacility(FacilityKind.Restaurant, out error);
-                    if (accepted)
-                        Message = "Board approved: C-class staff built a new guest facility.";
                     break;
                 default:
                     return false;
@@ -1259,7 +1106,6 @@ namespace AlpineResort.Sim
                 }
             }
             appeal *= Tech.AppealMultiplier;
-            appeal *= 1.0 + FacilityAppealBonus;
             if (difficultyBands > 1)
                 appeal *= 1.0 + 0.09 * (difficultyBands - 1);
 
@@ -1329,10 +1175,6 @@ namespace AlpineResort.Sim
             double visitorSpendFactor = 0.42 * (0.96 + beginnerService * 0.08) + 0.33 * (1.02 + familyService * 0.12) + 0.25 * (0.98 + expertService * 0.16);
             double ancillary = guests * ancillaryPerGuest * visitorSpendFactor + eventRevenue;
 
-            // Facilities earn per head: a full restaurant beats a powder day for the kitchen.
-            double facilityWeather = Weather.Current == WeatherKind.Storm ? 1.2 : Weather.Current == WeatherKind.Clear ? 1.05 : 1.0;
-            double facilityRevenue = guests * FacilityRevenuePerGuest * facilityWeather;
-            double facilityCost = FacilityUpkeep;
 
             double staffCost = offSeasonDay ? 0.0 : Staff * StaffDailyWage;
             double liftCost = 0.0;
@@ -1368,7 +1210,7 @@ namespace AlpineResort.Sim
                 Loans.AdvanceMonth();
             }
 
-            double net = ticketRevenue + ancillary + facilityRevenue - staffCost - liftCost - groomingCost - snowCost - eventCost - facilityCost - marketingCost - interest;
+            double net = ticketRevenue + ancillary - staffCost - liftCost - groomingCost - snowCost - eventCost - marketingCost - interest;
             Cash += net;
 
             // Distribute today's skier visits across the served runs.
@@ -1423,7 +1265,7 @@ namespace AlpineResort.Sim
                 Message = "Research complete: " + (node != null ? node.Name : completed) + " is online.";
             }
 
-            TrackSeason(guests, ticketRevenue + ancillary + facilityRevenue);
+            TrackSeason(guests, ticketRevenue + ancillary);
 
             DayReport report = new DayReport
             {
@@ -1434,8 +1276,6 @@ namespace AlpineResort.Sim
                 Capacity = capacity,
                 TicketRevenue = ticketRevenue,
                 AncillaryRevenue = ancillary,
-                FacilityRevenue = facilityRevenue,
-                FacilityCost = facilityCost,
                 StaffCost = staffCost,
                 LiftCost = liftCost,
                 GroomingCost = groomingCost,
@@ -2147,7 +1987,7 @@ namespace AlpineResort.Sim
                 double interest = 0.0;
                 for (int i = 0; i < Loans.Loans.Count; i++)
                     interest += Loans.Loans[i].DailyInterest;
-                return staff + lifts + interest + MarketingSpend + FacilityUpkeep;
+                return staff + lifts + interest + MarketingSpend;
             }
         }
 

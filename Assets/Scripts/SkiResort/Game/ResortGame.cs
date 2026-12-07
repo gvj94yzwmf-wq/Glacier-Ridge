@@ -176,7 +176,6 @@ namespace AlpineResort.Game
         public OrbitCamera Orbit;
         public SkiPlayer Skier;
         public ResortHud Hud;
-        public bool UsesLegacyHud { get; private set; }
         public Camera GameCamera;
 
         public float DaySeconds = 16f;
@@ -606,7 +605,6 @@ namespace AlpineResort.Game
 
         private void CreateHud()
         {
-            UsesLegacyHud = true;
             Hud = GetComponent<ResortHud>();
             if (Hud == null)
                 Hud = gameObject.AddComponent<ResortHud>();

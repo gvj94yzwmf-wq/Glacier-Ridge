@@ -301,14 +301,23 @@ namespace AlpineResort.UI
             GUILayout.Label("Your staff have four proposals. Fund one and the room closes until next month.", _small);
             GUILayout.Space(6f);
             if (GUILayout.Button("Open a new groomed piste", _smallButton, GUILayout.Height(34f)))
-                Game.Sim.AcceptBoardUpgrade("new_run");
+                AcceptBoard("new_run");
             if (GUILayout.Button("Build a level-4 chairlift", _smallButton, GUILayout.Height(34f)))
-                Game.Sim.AcceptBoardUpgrade("new_lift");
+                AcceptBoard("new_lift");
             if (GUILayout.Button("Install a snowmaking machine", _smallButton, GUILayout.Height(34f)))
-                Game.Sim.AcceptBoardUpgrade("snow_cannons");
-            if (GUILayout.Button("Open a guest facility", _smallButton, GUILayout.Height(34f)))
-                Game.Sim.AcceptBoardUpgrade("facility");
+                AcceptBoard("snow_cannons");
+            if (GUILayout.Button("Decline all proposals", _smallButton, GUILayout.Height(34f)))
+            {
+                Game.Sim.DeclineBoardMeeting();
+                Game.SetStatus(Game.Sim.Message, 6f);
+            }
             GUILayout.EndArea();
+        }
+
+        private void AcceptBoard(string projectId)
+        {
+            Game.Sim.AcceptBoardUpgrade(projectId);
+            Game.SetStatus(Game.Sim.Message, 6f);
         }
 
         private void DrawTooltip()

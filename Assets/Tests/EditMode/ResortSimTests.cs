@@ -43,7 +43,7 @@ namespace AlpineResort.Tests
             sim.Tick();
 
             Assert.That(sim.Last.Headline, Is.Not.Empty);
-            Assert.That(sim.Last.VisitorMix, Does.Contain("Beginners"));
+            Assert.That(sim.Last.VisitorMix, Does.Contain("First-timers"));
             Assert.That(sim.Last.VisitorMix, Does.Contain("Families"));
             Assert.That(sim.Last.VisitorMix, Does.Contain("Experts"));
             Assert.That(sim.Last.GuestFeedback, Is.Not.Empty);
@@ -124,6 +124,30 @@ namespace AlpineResort.Tests
             tech.Unlock("high_pressure_fans");
             Assert.That(tech.SnowmakingQualityGain, Is.EqualTo(24.0));
             Assert.That(tech.SnowmakingCostMultiplier, Is.EqualTo(1.25));
+        }
+
+        [Test]
+        public void CClassStaffOfferImplementsOneResearchImmediatelyForFree()
+        {
+            var sim = NewResort();
+            sim.Tech.Unlock("staff_c");
+            double cashBefore = sim.Cash;
+
+            Assert.That(sim.TryUseStaffResearchOffer("snow_lances", out string error), Is.False);
+            Assert.That(error, Does.Contain("Snow Cannons"));
+            sim.Tech.Unlock("snowmaking");
+
+            Assert.That(sim.TryUseStaffResearchOffer("snow_lances", out error), Is.True, error);
+            Assert.That(sim.Tech.Has("snow_lances"), Is.True);
+            Assert.That(sim.Cash, Is.EqualTo(cashBefore));
+            Assert.That(sim.Tech.IsResearching, Is.False);
+            Assert.That(sim.Tech.StaffResearchOfferUsed, Is.True);
+            Assert.That(sim.TryUseStaffResearchOffer("groomfleet", out error), Is.False);
+
+            var restored = new ResortSim(74);
+            restored.RestoreState(sim.CaptureState());
+            Assert.That(restored.Tech.Has("snow_lances"), Is.True);
+            Assert.That(restored.Tech.StaffResearchOfferUsed, Is.True);
         }
 
         [Test]

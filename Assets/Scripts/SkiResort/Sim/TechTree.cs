@@ -23,6 +23,7 @@ namespace AlpineResort.Sim
         private readonly HashSet<string> _unlocked = new HashSet<string>();
         public string ResearchingId;
         public int DaysRemaining;
+        public bool StaffResearchOfferUsed;
         public string Message = "";
 
         public TechTree()
@@ -49,6 +50,17 @@ namespace AlpineResort.Sim
             Add("insight", "Market Insight Desk", "Analyst research: price forecasts and zero-fee trading.", "Business", 165000, 6, new[] { "treasury" }, 3);
             Add("brand", "Brand Partnerships", "A signature brand deal compounds every bit of guest goodwill.", "Business", 210000, 7, new[] { "insight" }, 4);
             Add("concierge", "Concierge Services", "Valet, lessons booking and guided first tracks, sold at a premium.", "Business", 240000, 8, new[] { "brand" }, 5);
+
+            Add("staff_c", "C-Class Staff", "A C-class operations analyst joins the resort. Their first available research is implemented immediately, at no cost.", "Staff", 95000, 4, null, 0);
+
+            // Mountain is the only branch that splits into parallel specialisms. Give each
+            // row-one node its own lane so the drawn tree reads as a tree, not a list.
+            Find("snow_lances").Column = -1;
+            Find("groomfleet").Column = 1;
+            Find("avalanche").Column = 1;
+            Find("night").Column = 1;
+            Find("express").Column = 1;
+            Find("gondola").Column = 1;
         }
 
         private void Add(string id, string name, string blurb, string branch, double cost, int days, string[] requires, int row)
@@ -78,7 +90,7 @@ namespace AlpineResort.Sim
             return ids;
         }
 
-        public void RestoreState(string[] unlocked, string researchingId, int daysRemaining, string message)
+        public void RestoreState(string[] unlocked, string researchingId, int daysRemaining, string message, bool staffResearchOfferUsed = false)
         {
             _unlocked.Clear();
             if (unlocked != null)
@@ -87,6 +99,7 @@ namespace AlpineResort.Sim
                         _unlocked.Add(unlocked[i]);
             ResearchingId = researchingId;
             DaysRemaining = daysRemaining;
+            StaffResearchOfferUsed = staffResearchOfferUsed;
             Message = message ?? string.Empty;
         }
 
@@ -180,6 +193,51 @@ namespace AlpineResort.Sim
         public bool IsResearching
         {
             get { return !string.IsNullOrEmpty(ResearchingId); }
+        }
+
+        public bool StaffResearchOfferAvailable
+        {
+            get { return Has("staff_c") && !StaffResearchOfferUsed; }
+        }
+
+        /// <summary>Implements one available node instantly for a C-class staff member, with no cash or day cost.</summary>
+        public bool ImplementWithStaffOffer(TechNode node, out string error)
+        {
+            error = null;
+            if (!Has("staff_c"))
+            {
+                error = "Research C-Class Staff before using their research offer.";
+                return false;
+            }
+            if (StaffResearchOfferUsed)
+            {
+                error = "The C-class staff research offer has already been used.";
+                return false;
+            }
+            if (node == null)
+            {
+                error = "Unknown research.";
+                return false;
+            }
+            if (Has(node.Id))
+            {
+                error = node.Name + " is already owned.";
+                return false;
+            }
+            if (ResearchingId == node.Id)
+            {
+                error = node.Name + " is already being researched by the lab.";
+                return false;
+            }
+            if (!PrereqsMet(node))
+            {
+                error = "Research " + RequirementNames(node) + " first.";
+                return false;
+            }
+            _unlocked.Add(node.Id);
+            StaffResearchOfferUsed = true;
+            Message = node.Name + " has been implemented.";
+            return true;
         }
 
         /// <summary>Checks whether a node can be studied now: unowned, prerequisites met, no other study running.</summary>

@@ -8,7 +8,6 @@ namespace AlpineResort.Sim
     /// C# so the Unity layer can only render what the simulation decides: line geometry,
     /// carrier spacing, drive-line wear, wind holds, power draw, queues and service history.
     /// </summary>
-    // DUMMY EDIT - safe to remove. Verifies the local lift-detail branch reaches GitHub.
     public static class LiftEngineering
     {
         public const double ElectricityDollarsPerKwh = 0.135;

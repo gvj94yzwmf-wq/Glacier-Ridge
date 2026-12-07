@@ -808,12 +808,13 @@ namespace AlpineResort.UI
 
             bool overlaysVisible = !photo;
             SetActive(_dim, overlaysVisible && (_pauseMenu || _helpOpen || _settingsOpen || _stylePromptOpen ||
-                (!_summaryDismissed && SummaryVisible())));
+                Game.Sim.BoardMeetingPending || (!_summaryDismissed && SummaryVisible())));
             SetActive(_pausePanel, overlaysVisible && _pauseMenu);
             SetActive(_helpPanel, overlaysVisible && _helpOpen);
             SetActive(_settingsPanel, overlaysVisible && _settingsOpen);
-            SetActive(_summaryPanel, overlaysVisible && !_summaryDismissed && SummaryVisible() && !_pauseMenu && !_helpOpen);
-            SetActive(_stylePanel, overlaysVisible && _stylePromptOpen);
+            SetActive(_summaryPanel, overlaysVisible && !_summaryDismissed && SummaryVisible() && !_pauseMenu && !_helpOpen && !Game.Sim.BoardMeetingPending);
+            SetActive(_boardPanel, overlaysVisible && Game.Sim.BoardMeetingPending);
+            SetActive(_stylePanel, overlaysVisible && _stylePromptOpen && !Game.Sim.BoardMeetingPending);
             SetActive(_skiPanel, ski && !photo);
 
             for (int i = 0; i < _railBacks.Length; i++)
@@ -893,7 +894,7 @@ namespace AlpineResort.UI
             _refreshTimer -= Time.unscaledDeltaTime;
             if (_refreshTimer <= 0f)
             {
-                _refreshTimer = 0.15f;
+                _refreshTimer = Game.Paused ? 0.5f : 0.25f;
                 Refresh(Time.unscaledDeltaTime);
             }
         }
@@ -923,7 +924,7 @@ namespace AlpineResort.UI
             for (int i = 0; i < _tabRefreshers.Count; i++)
                 _tabRefreshers[i]();
 
-            if (_pauseMenu || _helpOpen || _settingsOpen || (!_summaryDismissed && SummaryVisible()))
+            if (_pauseMenu || _helpOpen || _settingsOpen || Game.Sim.BoardMeetingPending || (!_summaryDismissed && SummaryVisible()))
                 RefreshOverlays();
 
             UpdatePointerState();

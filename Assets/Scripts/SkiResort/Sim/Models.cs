@@ -41,6 +41,21 @@ namespace AlpineResort.Sim
         Gondola
     }
 
+    /// <summary>How a lift grips the haul rope, which drives speed, wear and wind sensitivity.</summary>
+    public enum LiftDriveType
+    {
+        SurfaceTow,
+        FixedGrip,
+        Detachable,
+        Gondola
+    }
+
+    /// <summary>
+    /// Shared immutable lift class definition. Every number here is the manufacturer's
+    /// nameplate value: line speed, carrier spacing, motor size and design life. Runtime
+    /// wear and weather are applied by <see cref="LiftEngineering"/> instead of mutating
+    /// the class data, so the catalogue stays comparable between lifts.
+    /// </summary>
     public sealed class LiftSpec
     {
         public readonly LiftKind Kind;
@@ -51,9 +66,25 @@ namespace AlpineResort.Sim
         public readonly double UpkeepBase;
         public readonly double UpkeepPerMeter;
         public readonly int StaffRequired;
+        public readonly LiftDriveType Drive;
+        public readonly int SeatsPerCarrier;
+        public readonly double LineSpeedMps;
+        public readonly double TowerSpacingM;
+        public readonly double MaxSpanM;
+        public readonly double MotorKw;
+        public readonly double WindLimitKph;
+        public readonly double DesignLifeDays;
+        public readonly double ServiceIntervalDays;
+        public readonly double LoadFactor;
+        public readonly double CarrierSpacingM;
+        public readonly string Blurb;
+        public readonly string Character;
 
         private LiftSpec(LiftKind kind, string name, double buildBase, double buildPerMeter,
-            double ridersPerHour, double upkeepBase, double upkeepPerMeter, int staffRequired)
+            double ridersPerHour, double upkeepBase, double upkeepPerMeter, int staffRequired,
+            LiftDriveType drive, int seatsPerCarrier, double lineSpeedMps, double towerSpacingM,
+            double maxSpanM, double motorKw, double windLimitKph, double designLifeDays,
+            double serviceIntervalDays, double loadFactor, string blurb, string character)
         {
             Kind = kind;
             Name = name;
@@ -63,15 +94,46 @@ namespace AlpineResort.Sim
             UpkeepBase = upkeepBase;
             UpkeepPerMeter = upkeepPerMeter;
             StaffRequired = staffRequired;
+            Drive = drive;
+            SeatsPerCarrier = seatsPerCarrier;
+            LineSpeedMps = lineSpeedMps;
+            TowerSpacingM = towerSpacingM;
+            MaxSpanM = maxSpanM;
+            MotorKw = motorKw;
+            WindLimitKph = windLimitKph;
+            DesignLifeDays = designLifeDays;
+            ServiceIntervalDays = serviceIntervalDays;
+            LoadFactor = loadFactor;
+            Blurb = blurb;
+            Character = character;
+            // Carriers are spaced so the nameplate hourly capacity is met at line speed.
+            CarrierSpacingM = ridersPerHour > 0.0
+                ? Math.Max(8.0, seatsPerCarrier * 3600.0 / ridersPerHour * lineSpeedMps)
+                : 24.0;
         }
 
         private static readonly LiftSpec[] Specs =
         {
-            new LiftSpec(LiftKind.Drag, "T-Bar", 42000, 125, 900, 360, 1.1, 2),
-            new LiftSpec(LiftKind.Chair2, "Double Chair", 96000, 245, 1250, 600, 1.6, 3),
-            new LiftSpec(LiftKind.Chair4, "Quad Chair", 205000, 430, 2100, 880, 2.2, 4),
-            new LiftSpec(LiftKind.HighSpeedQuad, "Express Quad", 520000, 920, 3600, 1850, 3.6, 6),
-            new LiftSpec(LiftKind.Gondola, "Gondola", 780000, 1320, 3000, 2400, 4.4, 8)
+            new LiftSpec(LiftKind.Drag, "T-Bar", 42000, 125, 900, 360, 1.1, 2,
+                LiftDriveType.SurfaceTow, 2, 3.2, 38, 110, 45, 64, 6500, 34, 0.58,
+                "Cheap surface tow for beginner terrain. Slow, wind tolerant and easy to maintain.",
+                "Surface tow"),
+            new LiftSpec(LiftKind.Chair2, "Double Chair", 96000, 245, 1250, 600, 1.6, 3,
+                LiftDriveType.FixedGrip, 2, 2.4, 44, 130, 90, 57, 7500, 30, 0.62,
+                "The dependable workhorse: modest cost, gentle loading and forgiving in weather.",
+                "Fixed grip"),
+            new LiftSpec(LiftKind.Chair4, "Quad Chair", 205000, 430, 2100, 880, 2.2, 4,
+                LiftDriveType.FixedGrip, 4, 2.6, 50, 150, 135, 53, 8000, 28, 0.64,
+                "Balanced uphill capacity for a growing mountain. Fixed chairs keep maintenance simple.",
+                "Fixed grip"),
+            new LiftSpec(LiftKind.HighSpeedQuad, "Express Quad", 520000, 920, 3600, 1850, 3.6, 6,
+                LiftDriveType.Detachable, 4, 5.2, 56, 170, 330, 50, 9000, 25, 0.68,
+                "Detachable quads double line speed and cut ride time, at the cost of grips and power.",
+                "Detachable"),
+            new LiftSpec(LiftKind.Gondola, "Gondola", 780000, 1320, 3000, 2400, 4.4, 8,
+                LiftDriveType.Gondola, 8, 6.0, 62, 190, 480, 46, 9500, 22, 0.70,
+                "Enclosed eight-passenger cabins: weather protection, big span capability, big bills.",
+                "Enclosed")
         };
 
         public double BuildCost(double lengthM)
@@ -82,6 +144,32 @@ namespace AlpineResort.Sim
         public double Upkeep(double lengthM)
         {
             return UpkeepBase + UpkeepPerMeter * lengthM;
+        }
+
+        /// <summary>Seconds between carriers, derived from spacing and line speed.</summary>
+        public double CarrierIntervalSeconds
+        {
+            get { return CarrierSpacingM / Math.Max(0.5, LineSpeedMps); }
+        }
+
+        /// <summary>Nameplate ride time for a line of this length, including loading and unloading.</summary>
+        public double RideTimeMinutes(double lengthM)
+        {
+            return lengthM / Math.Max(0.5, LineSpeedMps) / 60.0 + 0.85;
+        }
+
+        public string DriveLabel
+        {
+            get
+            {
+                switch (Drive)
+                {
+                    case LiftDriveType.SurfaceTow: return "Surface tow";
+                    case LiftDriveType.FixedGrip: return "Fixed grip";
+                    case LiftDriveType.Detachable: return "Detachable";
+                    default: return "Gondola";
+                }
+            }
         }
 
         public static LiftSpec Get(LiftKind kind)
@@ -96,6 +184,51 @@ namespace AlpineResort.Sim
         };
     }
 
+    /// <summary>One tower station on a lift line, with the span it supports.</summary>
+    [Serializable]
+    public sealed class LiftTower
+    {
+        public int Index;
+        public double DistanceM;
+        public double GroundM;
+        public double CableM;
+        public double HeightM;
+        public double SpanFromPreviousM;
+        public double FootingGrade;
+
+        public double ClearanceM
+        {
+            get { return CableM - GroundM; }
+        }
+    }
+
+    /// <summary>Individual assemblies that wear at different rates and can be replaced separately.</summary>
+    public enum LiftComponent
+    {
+        Drive,
+        Grips,
+        Cable,
+        Brakes,
+        Towers
+    }
+
+    /// <summary>A row in the lift inspection card. Pure data so the HUD stays presentation only.</summary>
+    public sealed class LiftMetric
+    {
+        public readonly string Label;
+        public readonly string Value;
+        public readonly string Note;
+        public readonly double Fraction;
+
+        public LiftMetric(string label, string value, string note, double fraction)
+        {
+            Label = label;
+            Value = value;
+            Note = note;
+            Fraction = MathUtil.Clamp(fraction, 0.0, 1.0);
+        }
+    }
+
     [Serializable]
     public sealed class Lift
     {
@@ -108,17 +241,147 @@ namespace AlpineResort.Sim
         public float TopZ;
         public double LengthM;
         public double VerticalM;
+        // Overall condition stays as the headline figure for valuation and legacy saves;
+        // the four component values below let the inspector explain why it is falling.
         public double Condition = 1.0;
         public bool IsOpen = true;
+
+        // ---- Mechanical state ---------------------------------------------
+        public double DriveCondition = 1.0;
+        public double GripCondition = 1.0;
+        public double CableCondition = 1.0;
+        public double BrakeCondition = 1.0;
+        public double TowerCondition = 1.0;
+        public double MotorLoadPercent = 62.0;
+        public double Vibration = 0.0;
+        public int DaysSinceService;
+        public int ServiceIntervalDays;
+        public int LastServiceDay;
+        public int LastBreakdownDay = -1;
+        public int BreakdownsLifetime;
+        public int EmergencyRepairs;
+        public int OverhaulsLifetime;
+        public string MaintenanceLog = "";
+
+        // ---- Yesterday's operations ---------------------------------------
+        public double RidersYesterday;
+        public double RidersLifetime;
+        public double PeakQueue;
+        public double QueueLength;
+        public double WaitMinutes;
+        public double UptimeMinutes;
+        public double DowntimeMinutes;
+        public double EnergyKwhYesterday;
+        public double EnergyCostYesterday;
+        public bool WindHold;
+        public string StatusNote = "";
+
+        // ---- Line engineering ---------------------------------------------
+        public LiftTower[] Towers;
 
         public LiftSpec Spec
         {
             get { return LiftSpec.Get(Kind); }
         }
 
+        /// <summary>Weighted blend of the four drive-line assemblies.</summary>
+        public double MechanicalCondition
+        {
+            get
+            {
+                double sum = DriveCondition + GripCondition + CableCondition + BrakeCondition;
+                if (sum <= 0.0001)
+                    return Condition;
+                return MathUtil.Clamp(DriveCondition * 0.32 + GripCondition * 0.24 + CableCondition * 0.26 + BrakeCondition * 0.18, 0.0, 1.0);
+            }
+        }
+
         public double RidersPerHour
         {
-            get { return Spec.RidersPerHour * (0.55 + 0.45 * Condition); }
+            get { return Spec.RidersPerHour * (0.55 + 0.45 * MechanicalCondition); }
+        }
+
+        /// <summary>Riders per hour once the manufacturer's load factor and staffing are applied.</summary>
+        public double LoadedRidersPerHour
+        {
+            get { return RidersPerHour * Spec.LoadFactor; }
+        }
+
+        public double LineSpeedMps
+        {
+            get { return Spec.LineSpeedMps * MathUtil.Lerp(0.58, 1.0, DriveCondition); }
+        }
+
+        public double RideTimeMinutes
+        {
+            get { return LengthM / Math.Max(0.5, LineSpeedMps) / 60.0 + 0.85; }
+        }
+
+        public double CarrierSpacingM
+        {
+            get { return Spec.CarrierSpacingM; }
+        }
+
+        /// <summary>Carriers on the line, counting both the uphill and downhill sides.</summary>
+        public int CarriersOnLine
+        {
+            get { return Math.Max(2, (int)Math.Round(LengthM * 2.0 / Math.Max(8.0, CarrierSpacingM))); }
+        }
+
+        public int TowerCount
+        {
+            get { return Towers == null ? 0 : Towers.Length; }
+        }
+
+        public double MaxSpanM
+        {
+            get
+            {
+                if (Towers == null || Towers.Length == 0) return LengthM;
+                double span = 0.0;
+                for (int i = 0; i < Towers.Length; i++)
+                    if (Towers[i].SpanFromPreviousM > span) span = Towers[i].SpanFromPreviousM;
+                return span;
+            }
+        }
+
+        public double AverageSpanM
+        {
+            get { return TowerCount == 0 ? LengthM : LengthM / (TowerCount + 1); }
+        }
+
+        /// <summary>Instantaneous electrical draw for the current motor load and drive wear.</summary>
+        public double PowerDrawKw
+        {
+            get { return Spec.MotorKw * (0.30 + 0.55 * (MotorLoadPercent / 100.0)) * (1.25 - 0.25 * DriveCondition); }
+        }
+
+        public double EnergyCostPerDay
+        {
+            get { return PowerDrawKw * 8.0 * 0.135; }
+        }
+
+        public bool ServiceDue
+        {
+            get { return ServiceIntervalDays > 0 && DaysSinceService >= ServiceIntervalDays; }
+        }
+
+        public int DaysUntilService
+        {
+            get { return Math.Max(0, (ServiceIntervalDays <= 0 ? (int)Math.Round(Spec.ServiceIntervalDays) : ServiceIntervalDays) - DaysSinceService); }
+        }
+
+        /// <summary>0 (sound) to 1 (about to fail), used for inspection and breakdown rolls.</summary>
+        public double BreakdownRisk
+        {
+            get
+            {
+                double wear = (1.0 - MechanicalCondition) * 0.62;
+                double overdue = ServiceIntervalDays > 0 && DaysSinceService > ServiceIntervalDays
+                    ? Math.Min(0.30, (DaysSinceService - ServiceIntervalDays) / (double)ServiceIntervalDays * 0.30)
+                    : 0.0;
+                return MathUtil.Clamp(wear + overdue + (WindHold ? 0.04 : 0.0), 0.0, 1.0);
+            }
         }
 
         public double DailyUpkeep
@@ -128,12 +391,22 @@ namespace AlpineResort.Sim
 
         public double RepairCost
         {
-            get { return Spec.BuildCost(LengthM) * 0.22 * (1.0 - Condition); }
+            get { return Spec.BuildCost(LengthM) * 0.22 * (1.0 - MechanicalCondition) + Spec.BuildCost(LengthM) * 0.006; }
         }
 
         public double ScrapValue
         {
-            get { return Spec.BuildCost(LengthM) * 0.28 * Condition; }
+            get { return Spec.BuildCost(LengthM) * 0.28 * MechanicalCondition; }
+        }
+
+        /// <summary>Uphill metres a rider gains per minute at the current line speed.</summary>
+        public double UphillMetresPerMinute
+        {
+            get
+            {
+                if (LengthM <= 0.01) return 0.0;
+                return VerticalM / Math.Max(0.1, RideTimeMinutes);
+            }
         }
     }
 
@@ -308,6 +581,15 @@ namespace AlpineResort.Sim
         public int SnowmakingMachinesOperating;
         public int RunsServed;
         public int RunsGroomed;
+        public double LiftRiders;
+        public double LiftQueuePeak;
+        public double LiftWaitMinutes;
+        public double LiftEnergyCost;
+        public double LiftEmergencyCost;
+        public double LiftDowntimeMinutes;
+        public int LiftBreakdowns;
+        public int LiftsWindHeld;
+        public int LiftTrips;
         public string Headline = "";
         public string EventName = "";
         public string EventEffect = "";

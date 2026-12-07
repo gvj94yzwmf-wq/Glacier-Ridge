@@ -905,42 +905,65 @@ namespace AlpineResort.UI
             GUILayout.EndVertical();
 
             GUILayout.BeginVertical(_card);
-            GUILayout.Label("LIFTS · " + sim.Lifts.Count, _h2);
+            LiftFleetReport fleet = sim.LiftFleetOverview;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("LIFT FLEET · " + fleet.OpenCount + "/" + fleet.Count + " RUNNING", _h2);
+            GUILayout.FlexibleSpace();
+            GUILayout.Label(Mathf.RoundToInt((float)fleet.HourlyCapacity).ToString("N0") + " riders/hr", _small);
+            GUILayout.EndHorizontal();
+            GUILayout.Label(fleet.Recommendation, _wrap);
+            GUILayout.Label("Fleet condition " + Mathf.RoundToInt((float)(fleet.AverageCondition * 100f)) + "% · " +
+                Mathf.RoundToInt((float)fleet.DailySeats).ToString("N0") + " seats/day · power " +
+                LoanBook.FormatMoney(fleet.EnergyCostPerDay) + "/day · " + fleet.TowerCount + " towers · " +
+                fleet.CarrierCount + " carriers" +
+                (fleet.WindHolds > 0 ? " · <color=#ffb04a>" + fleet.WindHolds + " wind hold</color>" : "") +
+                (fleet.ServiceDueCount > 0 ? " · <color=#ff8a5e>" + fleet.ServiceDueCount + " service due</color>" : ""), _small);
+
             for (int i = 0; i < sim.Lifts.Count; i++)
             {
                 Lift lift = sim.Lifts[i];
+                bool selected = Game.SelectedLiftId == lift.Id;
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(lift.Name, _label);
+                if (GUILayout.Button((selected ? "▸ " : "") + lift.Name, selected ? _tabActive : _smallButton, GUILayout.Width(158f)))
+                    Game.FocusLift(lift.Id);
+                GUILayout.Label(LiftStatusText(lift), _small, GUILayout.Width(96f));
                 GUILayout.FlexibleSpace();
-                GUILayout.Label(Mathf.RoundToInt((float)lift.RidersPerHour) + "/hr", _small);
-                GUILayout.Label("cond " + Mathf.RoundToInt((float)(lift.Condition * 100f)) + "%", _small);
-                GUILayout.Label(LoanBook.FormatMoney(lift.DailyUpkeep) + "/day", _small);
+                GUILayout.Label(Mathf.RoundToInt((float)LiftEngineering.EffectiveHourlyCapacity(
+                    lift, sim.StaffingRatio, sim.Tech.LiftThroughputBonus)).ToString("N0") + "/hr", _small);
+                GUILayout.Label(Mathf.RoundToInt((float)(lift.MechanicalCondition * 100f)) + "%", _small);
                 GUILayout.EndHorizontal();
-                int liftServedRuns = 0;
-                for (int r = 0; r < sim.Runs.Count; r++)
-                {
-                    double dx = lift.TopX - sim.Runs[r].TopX;
-                    double dz = lift.TopZ - sim.Runs[r].TopZ;
-                    if (lift.IsOpen && dx * dx + dz * dz < 140.0 * 140.0 && sim.Runs[r].IsOpen) liftServedRuns++;
-                }
-                GUILayout.Label("Serves " + liftServedRuns + " open trail(s) · " + Mathf.RoundToInt((float)(lift.RidersPerHour * 7.0 * 0.62 * sim.StaffingRatio)).ToString("N0") + " seats/day", _small);
+                GUILayout.Label(lift.Spec.DriveLabel + " · " + Mathf.RoundToInt((float)lift.LengthM) + " m · " +
+                    lift.TowerCount + " towers · " + lift.CarriersOnLine + " carriers · " +
+                    lift.RideTimeMinutes.ToString("0.0") + " min ride · " + LoanBook.FormatMoney(lift.DailyUpkeep) + "/day", _small);
+                GUILayout.Label("Yesterday " + Mathf.RoundToInt((float)lift.RidersYesterday).ToString("N0") + " riders · " +
+                    (lift.WaitMinutes > 0.4f ? "wait " + Mathf.RoundToInt((float)lift.WaitMinutes) + " min · queue " + Mathf.RoundToInt((float)lift.QueueLength) : "no queue") +
+                    " · " + Mathf.RoundToInt((float)LiftEngineering.UptimePercent(lift)) + "% uptime · " +
+                    LiftEngineering.ConditionBand(lift.MechanicalCondition) + " drive line", _small);
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Fix", _smallButton, GUILayout.Width(52f)))
+                if (GUILayout.Button("Inspect", _smallButton, GUILayout.Width(58f)))
+                    Game.FocusLift(lift.Id);
+                if (GUILayout.Button("Overhaul", _smallButton, GUILayout.Width(68f)))
                 {
                     string error;
                     if (!sim.TryRepairLift(lift.Id, out error))
                         Game.SetStatus(error, 5f);
                     else
-                        Game.SetStatus(sim.Message, 4f);
+                        Game.SetStatus(sim.Message, 5f);
                 }
-                if (GUILayout.Button(lift.IsOpen ? "Stop" : "Run", _smallButton, GUILayout.Width(62f)))
+                if (GUILayout.Button(lift.IsOpen ? "Stop" : "Run", _smallButton, GUILayout.Width(54f)))
+                {
                     lift.IsOpen = !lift.IsOpen;
-                if (GUILayout.Button("Scrap", _smallButton, GUILayout.Width(62f)))
+                    sim.RefreshServedRuns();
+                    Game.SetStatus(lift.Name + (lift.IsOpen ? " started." : " stopped. Guests will queue elsewhere."), 4f);
+                }
+                if (GUILayout.Button("Scrap", _smallButton, GUILayout.Width(54f)))
                 {
                     string error;
                     if (sim.TryRemoveLift(lift.Id, out error))
                     {
                         Game.Visuals.RemoveLiftVisual(lift.Id);
+                        if (Game.SelectedLiftId == lift.Id)
+                            Game.ClearLiftSelection();
                         Game.SetStatus(sim.Message, 5f);
                     }
                     else
@@ -953,6 +976,9 @@ namespace AlpineResort.UI
             if (sim.Lifts.Count == 0)
                 GUILayout.Label("No lifts. Nothing can reach the top of the mountain.", _small);
             GUILayout.EndVertical();
+
+            if (Game.SelectedLiftId >= 0)
+                DrawLiftInspection(sim, Game.SelectedLiftId);
 
             GUILayout.BeginVertical(_card);
             GUILayout.Label("OPERATIONS", _h2);
@@ -1136,10 +1162,14 @@ namespace AlpineResort.UI
                 bool unlocked = sim.Tech.CanBuildLift(kind);
                 GUILayout.BeginHorizontal();
                 GUILayout.BeginVertical();
-                GUILayout.Label(spec.Name + " · " + Mathf.RoundToInt((float)spec.RidersPerHour) + "/hr", _label);
+                double projectedSeats = LiftEngineering.ProjectedDailySeats(kind, sim.StaffingRatio, sim.Tech.LiftThroughputBonus, sim.OperatingHours);
+                GUILayout.Label(spec.Name + " · " + Mathf.RoundToInt((float)spec.RidersPerHour) + "/hr · " +
+                    spec.SeatsPerCarrier + "-seat " + spec.DriveLabel.ToLowerInvariant(), _label);
                 GUILayout.Label("Build " + LoanBook.FormatMoney(spec.BuildBase) + " + " + LoanBook.FormatMoney(spec.BuildPerMeter) + "/m · about " +
-                    Mathf.RoundToInt((float)(spec.RidersPerHour * 7.0 * 0.62 * sim.StaffingRatio)).ToString("N0") + " seats/day · upkeep from " +
-                    LoanBook.FormatMoney(spec.UpkeepBase) + "/day · needs " + spec.StaffRequired + " staff", _small);
+                    Mathf.RoundToInt((float)projectedSeats).ToString("N0") + " seats/day · " + spec.LineSpeedMps.ToString("0.0") + " m/s · wind limit " +
+                    Mathf.RoundToInt((float)spec.WindLimitKph) + " kph · towers every " + Mathf.RoundToInt((float)spec.TowerSpacingM) + " m · needs " +
+                    spec.StaffRequired + " staff", _small);
+                GUILayout.Label(spec.Blurb, _small);
                 GUILayout.EndVertical();
                 GUILayout.FlexibleSpace();
                 GUI.enabled = unlocked;
@@ -1185,9 +1215,15 @@ namespace AlpineResort.UI
                             Mathf.RoundToInt(AlpineTerrain.SampleHeight(Game.CursorPoint.x, Game.CursorPoint.z)) + " m  ·  rise " + Mathf.RoundToInt(rise) + " m  ·  line " +
                             Mathf.RoundToInt(lineLength) + " m", _small);
                         LiftSpec liftPreview = LiftSpec.Get(Game.ToolLiftKind);
-                        GUILayout.Label("Capacity " + Mathf.RoundToInt((float)liftPreview.RidersPerHour) + " riders/hr · upkeep " +
-                            LoanBook.FormatMoney(liftPreview.UpkeepBase + liftPreview.UpkeepPerMeter * lineLength) + "/day · staff requirement " +
-                            liftPreview.StaffRequired + "", _small);
+                        double previewSeats = LiftEngineering.ProjectedDailySeats(Game.ToolLiftKind, sim.StaffingRatio,
+                            sim.Tech.LiftThroughputBonus, sim.OperatingHours);
+                        GUILayout.Label("Capacity " + Mathf.RoundToInt((float)liftPreview.RidersPerHour) + " riders/hr design · ride " +
+                            liftPreview.RideTimeMinutes(lineLength).ToString("0.0") + " min at " + liftPreview.LineSpeedMps.ToString("0.0") +
+                            " m/s · " + Mathf.RoundToInt((float)previewSeats).ToString("N0") + " seats/day · upkeep " +
+                            LoanBook.FormatMoney(liftPreview.UpkeepBase + liftPreview.UpkeepPerMeter * lineLength) + "/day · " +
+                            liftPreview.StaffRequired + " staff", _small);
+                        if (!string.IsNullOrEmpty(Game.PendingLiftSurvey))
+                            GUILayout.Label("SURVEY · " + Game.PendingLiftSurvey, _small);
                         if (!string.IsNullOrEmpty(Game.PendingAdvisory))
                             GUILayout.Label("ACCESS PREVIEW · " + Game.PendingAdvisory, _small);
                     }
@@ -1208,8 +1244,10 @@ namespace AlpineResort.UI
                     else if (Game.Tool != BuildTool.SnowCannon)
                     {
                         LiftSpec preview = LiftSpec.Get(Game.ToolLiftKind);
-                        GUILayout.Label("Estimate · about " + Mathf.RoundToInt((float)(preview.RidersPerHour * 7.0 * 0.62 * sim.StaffingRatio)).ToString("N0") +
-                            " daily seats at current staffing · upkeep " + LoanBook.FormatMoney(preview.UpkeepBase) + "/day plus length · " + preview.StaffRequired + " more staff needed.", _small);
+                        GUILayout.Label("Estimate · about " + Mathf.RoundToInt((float)LiftEngineering.ProjectedDailySeats(
+                            Game.ToolLiftKind, sim.StaffingRatio, sim.Tech.LiftThroughputBonus, sim.OperatingHours)).ToString("N0") +
+                            " daily seats at current staffing · upkeep " + LoanBook.FormatMoney(preview.UpkeepBase) +
+                            "/day plus length · " + preview.StaffRequired + " more staff needed.", _small);
                     }
                 }
                 if (Game.AwaitingBuildConfirmation)
@@ -1219,6 +1257,8 @@ namespace AlpineResort.UI
                             Mathf.RoundToInt(AlpineTerrain.SampleHeight(Game.PendingSecondPoint.x, Game.PendingSecondPoint.z)) + " m"
                         : "PREVIEW LOCKED  ·  " + Mathf.RoundToInt(Game.PendingSecondPoint.y) + " m elevation";
                     GUILayout.Label(confirmSummary, _label);
+                    if (Game.Tool == BuildTool.Lift && !string.IsNullOrEmpty(Game.PendingLiftSurvey))
+                        GUILayout.Label("TOWER SURVEY · " + Game.PendingLiftSurvey, _small);
                     GUILayout.Label(Game.PendingWarning.Length > 0 ? Game.PendingWarning
                         : !string.IsNullOrEmpty(Game.PendingAdvisory) ? Game.PendingAdvisory
                         : "The highlighted route and estimate are ready to build.", _small);
@@ -1234,7 +1274,8 @@ namespace AlpineResort.UI
             GUILayout.Label("TIPS", _h2);
             GUILayout.Label("Steep lines are expert terrain and draw more skiers per metre, but beginners avoid them.\n" +
                 "Long traversing lines are gentler. A mix of difficulties lifts your appeal bonus.\n" +
-                "Lift top stations must be within 140 m of a run's top for the run to be served.", _wrap);
+                "Lift top stations must be within 140 m of a run's top for the run to be served.\n" +
+                "Tower spacing, span limits and footing grades are checked against the terrain before you build.", _wrap);
         }
 
         // ---- Finance tab -----------------------------------------------------
@@ -1891,6 +1932,149 @@ namespace AlpineResort.UI
         }
 
         // ---- Small drawing helpers -------------------------------------------
+
+        /// <summary>Full inspection card for the lift selected on the mountain or in the fleet list.</summary>
+        private void DrawLiftInspection(ResortSim sim, int liftId)
+        {
+            Lift lift = sim.FindLift(liftId);
+            if (lift == null)
+            {
+                Game.ClearLiftSelection();
+                return;
+            }
+            LiftInspectionReport report = sim.InspectLift(liftId);
+
+            GUILayout.BeginVertical(_card);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("INSPECTION · " + report.Headline, _h2);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Focus", _smallButton, GUILayout.Width(54f)))
+                Game.FocusLift(liftId);
+            if (GUILayout.Button("Close", _smallButton, GUILayout.Width(54f)))
+            {
+                Game.ClearLiftSelection();
+                GUILayout.EndHorizontal();
+                GUILayout.EndVertical();
+                return;
+            }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Label(LiftStatusText(lift) + " · " + report.ConditionText + " drive line · reliability " + report.RiskText +
+                " · service " + (report.ServiceDue ? "<color=#ff8a5e>OVERDUE</color>" : "in " + report.DaysUntilService + " days"), _label);
+            string servedTrails = "";
+            for (int i = 0; i < sim.Runs.Count; i++)
+            {
+                Run run = sim.Runs[i];
+                if (!run.IsOpen)
+                    continue;
+                double dx = lift.TopX - run.TopX;
+                double dz = lift.TopZ - run.TopZ;
+                if (dx * dx + dz * dz > 140.0 * 140.0)
+                    continue;
+                servedTrails += (servedTrails.Length > 0 ? " · " : "") + run.Name + " (" + run.DifficultyLabel + ")";
+            }
+            GUILayout.Label("SERVED TRAILS · " + (servedTrails.Length == 0 ? "none within 140 m" : servedTrails), _small);
+            GUILayout.Label("TOWER PLAN · " + TowerSummary(lift), _small);
+            GUILayout.Label("Wind " + Mathf.RoundToInt((float)report.CurrentWindKph) + " kph · operating limit " +
+                Mathf.RoundToInt((float)report.WindLimitKph) + " kph · " + report.StaffRequired + " operators · " +
+                Mathf.RoundToInt((float)report.LineSpeedMps * 10f) / 10f + " m/s", _small);
+
+            for (int i = 0; i < report.Metrics.Count; i++)
+            {
+                LiftMetric metric = report.Metrics[i];
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(metric.Label, _small, GUILayout.Width(88f));
+                GUILayout.Label("<b>" + metric.Value + "</b>", _label, GUILayout.Width(104f));
+                GUILayout.Label(metric.Note, _small);
+                GUILayout.EndHorizontal();
+                Rect bar = GUILayoutUtility.GetRect(Screen.width < 760f ? 180f : 320f, 7f);
+                DrawBar(bar, (float)metric.Fraction, ConditionColor(metric.Fraction), new Color(0.14f, 0.19f, 0.25f));
+            }
+
+            GUILayout.Label("DRIVE-LINE ASSEMBLIES", _h2);
+            for (int i = 0; i < report.Components.Count; i++)
+            {
+                LiftMetric component = report.Components[i];
+                LiftComponent kind = (LiftComponent)i;
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(component.Label, _small, GUILayout.Width(88f));
+                Rect bar = GUILayoutUtility.GetRect(Screen.width < 760f ? 74f : 120f, 10f);
+                DrawBar(bar, (float)component.Fraction, ConditionColor(component.Fraction), new Color(0.14f, 0.19f, 0.25f));
+                GUILayout.Label(component.Value, _small, GUILayout.Width(42f));
+                GUILayout.Label(component.Note, _small);
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Replace " + component.Label + " · " +
+                    LoanBook.FormatMoney(LiftEngineering.ComponentReplacementCost(lift, kind)), _smallButton, GUILayout.Width(238f)))
+                {
+                    string error;
+                    if (!sim.TryReplaceLiftComponent(liftId, kind, out error))
+                        Game.SetStatus(error, 5f);
+                    else
+                        Game.SetStatus(sim.Message, 5f);
+                }
+                GUILayout.EndHorizontal();
+            }
+
+            for (int i = 0; i < report.Warnings.Count; i++)
+                GUILayout.Label("<color=#ffb04a>! " + report.Warnings[i] + "</color>", _wrap);
+            GUILayout.Label("RECOMMENDATION · " + report.Recommendation, _wrap);
+
+            if (!string.IsNullOrEmpty(report.MaintenanceLog))
+            {
+                GUILayout.Label("MAINTENANCE LOG", _h2);
+                string[] lines = report.MaintenanceLog.Split('\n');
+                int start = Mathf.Max(0, lines.Length - 4);
+                for (int i = start; i < lines.Length; i++)
+                    if (!string.IsNullOrEmpty(lines[i]))
+                        GUILayout.Label("· " + lines[i], _small);
+            }
+            GUILayout.EndVertical();
+        }
+
+        private static string TowerSummary(Lift lift)
+        {
+            if (lift.Towers == null || lift.Towers.Length == 0)
+                return "no tower survey";
+            string spans = "";
+            double worstFooting = 0.0;
+            double minClearance = double.MaxValue;
+            int shown = Mathf.Min(lift.Towers.Length, 10);
+            for (int i = 0; i < lift.Towers.Length; i++)
+            {
+                LiftTower tower = lift.Towers[i];
+                worstFooting = System.Math.Max(worstFooting, tower.FootingGrade);
+                minClearance = System.Math.Min(minClearance, tower.ClearanceM);
+                if (i < shown)
+                    spans += Mathf.RoundToInt((float)tower.SpanFromPreviousM) + (i + 1 < shown ? "/" : "");
+            }
+            if (lift.Towers.Length > shown)
+                spans += "/…";
+            return lift.Towers.Length + " towers · spans " + spans + " m · worst footing " +
+                Mathf.RoundToInt((float)worstFooting) + "% · tower clearance " + Mathf.RoundToInt((float)minClearance) + " m";
+        }
+
+        private static string LiftStatusText(Lift lift)
+        {
+            if (!lift.IsOpen)
+                return "<color=#9aa4b2>STOPPED</color>";
+            if (lift.WindHold)
+                return "<color=#ffb04a>WIND HOLD</color>";
+            if (lift.ServiceDue)
+                return "<color=#ff8a5e>SERVICE DUE</color>";
+            if (lift.MechanicalCondition < 0.55)
+                return "<color=#ff8a5e>WORN</color>";
+            return "<color=#6fdc9a>RUNNING</color>";
+        }
+
+        private static Color ConditionColor(double value)
+        {
+            if (value >= 0.8) return new Color(0.42f, 0.88f, 0.62f);
+            if (value >= 0.6) return new Color(0.82f, 0.85f, 0.45f);
+            if (value >= 0.4) return new Color(0.98f, 0.65f, 0.3f);
+            return new Color(0.95f, 0.35f, 0.3f);
+        }
 
         private static void DrawBar(Rect rect, float amount, Color fill, Color background)
         {

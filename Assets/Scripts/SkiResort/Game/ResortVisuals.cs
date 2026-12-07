@@ -24,6 +24,14 @@ namespace AlpineResort.Game
         public readonly List<float> CableDistance = new List<float>();
         public float TotalLength;
         public float ChairPhase;
+        public LiftSurvey Survey;
+        public readonly List<Vector3> TowerFeet = new List<Vector3>();
+        public readonly List<float> TowerHeights = new List<float>();
+        public float BaseNodeHeight = 6.2f;
+        public float TopNodeHeight = 6.2f;
+        public float DisplaySpacingM = 18f;
+        public bool IsSurfaceTow;
+        public bool IsGondola;
     }
 
     internal sealed class SnowCannonVisual
@@ -88,9 +96,20 @@ namespace AlpineResort.Game
         private Material _chairMaterial;
         private Material _cableMaterial;
         private Material _pisteEdgeMaterial;
+        private Material _cabinMaterial;
+        private Material _tbarMaterial;
+        private Material _steelDarkMaterial;
+        private Material _concreteMaterial;
+        private Material _glassMaterial;
+        private Material _signMaterial;
+        private Material _queueMaterial;
+        private Material _snowFenceMaterial;
         private Material[] _jackets;
         private Mesh _skierMesh;
         private Mesh _chairMesh;
+        private Mesh _chair4Mesh;
+        private Mesh _gondolaMesh;
+        private Mesh _tbarMesh;
         private float _crowdTimer;
 
         public int RunCount
@@ -135,10 +154,20 @@ namespace AlpineResort.Game
             _postBlack = MeshKit.Unlit(new Color(0.09f, 0.09f, 0.11f));
             _postDouble = MeshKit.Unlit(new Color(0.55f, 0.1f, 0.12f));
             _towerMaterial = MeshKit.Lit(new Color(0.42f, 0.45f, 0.5f), 0.45f, 0.55f);
+            _steelDarkMaterial = MeshKit.Lit(new Color(0.24f, 0.26f, 0.29f), 0.55f, 0.65f);
             _chairMaterial = MeshKit.Lit(new Color(0.82f, 0.17f, 0.2f), 0.35f, 0.15f);
             _chairMaterial.enableInstancing = true;
+            _cabinMaterial = MeshKit.Lit(new Color(0.88f, 0.62f, 0.16f), 0.35f, 0.2f);
+            _cabinMaterial.enableInstancing = true;
+            _tbarMaterial = MeshKit.Lit(new Color(0.93f, 0.78f, 0.16f), 0.3f, 0.3f);
+            _tbarMaterial.enableInstancing = true;
             _cableMaterial = MeshKit.Unlit(new Color(0.22f, 0.24f, 0.27f));
             _pisteEdgeMaterial = MeshKit.Unlit(new Color(0.18f, 0.25f, 0.36f));
+            _concreteMaterial = MeshKit.Lit(new Color(0.56f, 0.58f, 0.6f), 0.08f);
+            _glassMaterial = MeshKit.Lit(new Color(0.12f, 0.2f, 0.28f), 0.75f, 0.25f);
+            _signMaterial = MeshKit.Unlit(new Color(0.94f, 0.94f, 0.9f));
+            _queueMaterial = MeshKit.Lit(new Color(0.25f, 0.43f, 0.6f), 0.3f);
+            _snowFenceMaterial = MeshKit.Lit(new Color(0.72f, 0.46f, 0.22f), 0.15f);
             _jackets = new[]
             {
                 MeshKit.Lit(new Color(0.95f, 0.42f, 0.14f), 0.2f),
@@ -150,7 +179,10 @@ namespace AlpineResort.Game
             };
 
             _skierMesh = BuildSkierMesh();
-            _chairMesh = BuildChairMesh();
+            _chairMesh = BuildChairMesh(2);
+            _chair4Mesh = BuildChairMesh(4);
+            _gondolaMesh = BuildGondolaMesh();
+            _tbarMesh = BuildTBarMesh();
             BuildBaseArea();
         }
 
@@ -273,6 +305,8 @@ namespace AlpineResort.Game
             if (_lifts.ContainsKey(lift.Id))
                 return;
             LiftVisual visual = new LiftVisual { Lift = lift };
+            visual.IsSurfaceTow = lift.Kind == LiftKind.Drag;
+            visual.IsGondola = lift.Kind == LiftKind.Gondola;
             visual.Root = new GameObject("Lift " + lift.Name);
             visual.Root.transform.SetParent(_liftRoot, false);
 
@@ -281,13 +315,28 @@ namespace AlpineResort.Game
 
             try
             {
+                // Towers are always placed from a live terrain survey, even for lifts that
+                // arrive from a save, so footings and span heights match the mountain.
+                visual.Survey = LiftAlignment.SurveyLift(lift);
+                LiftAlignment.Apply(lift, visual.Survey);
+                PrepareTowerNodes(visual, basePosition, topPosition);
+
                 BuildCable(visual, basePosition, topPosition);
                 BuildTowers(visual, basePosition, topPosition);
                 BuildStations(visual, basePosition, topPosition);
 
-                for (int i = 0; i < 8; i++)
+                Mesh carrierMesh = CarrierMeshFor(lift.Kind);
+                Material carrierMaterial = CarrierMaterialFor(lift.Kind);
+                // A long line can need more than a hundred carriers; render a representative
+                // subset at the real spacing rather than every grip or the object count explodes.
+                visual.DisplaySpacingM = Mathf.Max((float)lift.CarrierSpacingM, (float)lift.LengthM / 34f);
+                int visible = Mathf.Clamp(Mathf.RoundToInt((float)(lift.LengthM * 2f /
+                    Mathf.Max(8f, visual.DisplaySpacingM))), 4, 44);
+                for (int i = 0; i < visible; i++)
                 {
-                    GameObject chair = MeshKit.Create("Chair", _chairMesh, _chairMaterial, visual.Root.transform);
+                    string carrierName = lift.Kind == LiftKind.Gondola ? "Cabin"
+                        : lift.Kind == LiftKind.Drag ? "T-bar" : "Chair";
+                    GameObject chair = MeshKit.Create(carrierName, carrierMesh, carrierMaterial, visual.Root.transform);
                     visual.Chairs.Add(chair.transform);
                 }
                 visual.ChairPhase = (lift.Id % 7) * 0.11f;
@@ -759,17 +808,90 @@ namespace AlpineResort.Game
             builder.AddBox(basePosition + Vector3.up * 2.1f, new Vector3(0.5f, 0.7f, 0.08f));
         }
 
+        /// <summary>Node heights for the cable: base station, every surveyed tower, top station.</summary>
+        private void PrepareTowerNodes(LiftVisual visual, Vector3 basePosition, Vector3 topPosition)
+        {
+            visual.TowerFeet.Clear();
+            visual.TowerHeights.Clear();
+            Lift lift = visual.Lift;
+            float baseClearance = lift.Kind == LiftKind.Drag ? 4.8f : lift.Kind == LiftKind.Gondola ? 7.4f : 6.2f;
+            visual.BaseNodeHeight = baseClearance;
+            visual.TopNodeHeight = baseClearance;
+
+            LiftTower[] plan = lift.Towers;
+            if (plan != null && plan.Length > 0)
+            {
+                double length = Mathf.Max(1f, (float)lift.LengthM);
+                for (int i = 0; i < plan.Length; i++)
+                {
+                    float t = Mathf.Clamp01((float)(plan[i].DistanceM / length));
+                    Vector3 point = Vector3.Lerp(basePosition, topPosition, t);
+                    point.y = AlpineTerrain.SampleHeight(point.x, point.z);
+                    visual.TowerFeet.Add(point);
+                    float height = Mathf.Clamp((float)plan[i].HeightM * 0.9f + 0.6f, 4.8f, 10.5f);
+                    visual.TowerHeights.Add(height);
+                }
+                return;
+            }
+
+            int count = Mathf.Max(2, Mathf.RoundToInt((float)lift.LengthM / 48f));
+            for (int i = 1; i <= count; i++)
+            {
+                float t = (float)i / (count + 1);
+                Vector3 point = Vector3.Lerp(basePosition, topPosition, t);
+                point.y = AlpineTerrain.SampleHeight(point.x, point.z);
+                visual.TowerFeet.Add(point);
+                visual.TowerHeights.Add(Mathf.Clamp(baseClearance + 0.4f, 4.8f, 7.2f));
+            }
+        }
+
+        /// <summary>Cable point across the whole line, including span sag and lateral offset.</summary>
+        public Vector3 SampleLiftCable(LiftVisual visual, float t, float lateral)
+        {
+            Lift lift = visual.Lift;
+            Vector3 basePosition = new Vector3(lift.BaseX, AlpineTerrain.SampleHeight(lift.BaseX, lift.BaseZ), lift.BaseZ);
+            Vector3 topPosition = new Vector3(lift.TopX, AlpineTerrain.SampleHeight(lift.TopX, lift.TopZ), lift.TopZ);
+            int nodes = visual.TowerFeet.Count + 2;
+            float scaled = Mathf.Clamp01(t) * (nodes - 1);
+            int index = Mathf.Clamp(Mathf.FloorToInt(scaled), 0, nodes - 2);
+            float local = scaled - index;
+            Vector3 a = CableNode(visual, basePosition, topPosition, index);
+            Vector3 b = CableNode(visual, basePosition, topPosition, index + 1);
+            Vector3 point = Vector3.Lerp(a, b, local);
+            float span = Vector3.Distance(a, b);
+            float sag = Mathf.Min(1.7f, span * 0.013f) * (visual.IsSurfaceTow ? 0.45f : 1f);
+            point.y -= Mathf.Sin(Mathf.PI * local) * sag;
+
+            Vector3 direction = topPosition - basePosition;
+            direction.y = 0f;
+            if (direction.sqrMagnitude < 0.001f)
+                direction = Vector3.forward;
+            direction.Normalize();
+            return point + Vector3.Cross(Vector3.up, direction) * lateral;
+        }
+
+        private static Vector3 CableNode(LiftVisual visual, Vector3 basePosition, Vector3 topPosition, int index)
+        {
+            int towers = visual.TowerFeet.Count;
+            if (index <= 0)
+                return basePosition + Vector3.up * visual.BaseNodeHeight;
+            if (index >= towers + 1)
+                return topPosition + Vector3.up * visual.TopNodeHeight;
+            return visual.TowerFeet[index - 1] + Vector3.up * visual.TowerHeights[index - 1];
+        }
+
         private void BuildCable(LiftVisual visual, Vector3 basePosition, Vector3 topPosition)
         {
             visual.Cable.Clear();
             visual.CableDistance.Clear();
-            const int steps = 24;
+            int steps = Mathf.Clamp(visual.TowerFeet.Count * 4, 32, 160);
             float accumulated = 0f;
             Vector3 previous = Vector3.zero;
             for (int i = 0; i <= steps; i++)
             {
                 float t = (float)i / steps;
-                Vector3 point = CablePoint(basePosition, topPosition, t, 0f);
+                Vector3 point = SampleLiftCable(visual, t, 0f);
+                point = visual.Root.transform.InverseTransformPoint(point);
                 visual.Cable.Add(point);
                 if (i > 0)
                     accumulated += Vector3.Distance(previous, point);
@@ -780,7 +902,7 @@ namespace AlpineResort.Game
 
             LineRenderer line = visual.Root.AddComponent<LineRenderer>();
             line.material = _cableMaterial;
-            line.widthMultiplier = 0.22f;
+            line.widthMultiplier = 0.2f;
             line.positionCount = visual.Cable.Count;
             line.useWorldSpace = false;
             line.SetPositions(visual.Cable.ToArray());
@@ -805,55 +927,116 @@ namespace AlpineResort.Game
 
         private void BuildTowers(LiftVisual visual, Vector3 basePosition, Vector3 topPosition)
         {
-            MeshBuilder builder = new MeshBuilder();
-            int count = Mathf.Max(2, Mathf.RoundToInt((float)visual.Lift.LengthM / 48f));
-            for (int i = 1; i <= count; i++)
+            MeshBuilder steel = new MeshBuilder();
+            MeshBuilder concrete = new MeshBuilder();
+            MeshBuilder markings = new MeshBuilder();
+            Vector3 direction = topPosition - basePosition;
+            direction.y = 0f;
+            if (direction.sqrMagnitude < 0.001f)
+                direction = Vector3.forward;
+            direction.Normalize();
+            Quaternion rotation = Quaternion.LookRotation(direction, Vector3.up);
+            Vector3 across = rotation * Vector3.right;
+
+            for (int i = 0; i < visual.TowerFeet.Count; i++)
             {
-                float t = (float)i / (count + 1);
-                Vector3 cable = CablePoint(basePosition, topPosition, t, 0f);
-                Vector3 foot = new Vector3(cable.x, AlpineTerrain.SampleHeight(cable.x, cable.z), cable.z);
-                Vector3 direction = topPosition - basePosition;
-                direction.y = 0f;
-                direction.Normalize();
-                Quaternion rotation = Quaternion.LookRotation(direction, Vector3.up);
-                Vector3 across = rotation * Vector3.right;
-                float height = Mathf.Clamp(cable.y - foot.y + 0.35f, 4.8f, 7.2f);
-                Vector3 armCenter = foot + Vector3.up * (height - 0.5f);
-                // Compact twin-leg steel portal: a single oversized pole made the towers dwarf the chairs.
+                Vector3 foot = visual.TowerFeet[i];
+                float height = visual.TowerHeights[i];
+                Vector3 armCenter = foot + Vector3.up * (height - 0.55f);
+
+                // Concrete pad and grout block give the footing a believable footprint.
+                concrete.AddBox(foot + Vector3.up * 0.16f, new Vector3(3.3f, 0.32f, 3.3f), rotation);
+                concrete.AddBox(foot + Vector3.up * 0.42f, new Vector3(1.5f, 0.42f, 1.5f), rotation);
+
+                // Tapered twin-leg portal.
                 for (int leg = -1; leg <= 1; leg += 2)
                 {
-                    Vector3 legFoot = foot + across * (leg * 1.0f);
-                    Vector3 legTop = armCenter + across * (leg * 1.65f);
+                    Vector3 legFoot = foot + across * (leg * 1.1f);
+                    Vector3 legTop = armCenter + across * (leg * 1.7f);
                     Vector3 legAxis = legTop - legFoot;
-                    builder.AddCylinder(legFoot, 0.24f, legAxis.magnitude, 10,
+                    steel.AddCylinder(legFoot, 0.23f, legAxis.magnitude, 10,
                         Quaternion.FromToRotation(Vector3.up, legAxis.normalized));
                 }
                 for (int side = -1; side <= 1; side += 2)
                 {
-                    Vector3 braceStart = foot + across * (side * 0.88f) + Vector3.up * 1.35f;
-                    Vector3 braceEnd = armCenter + across * (side * 1.5f) - Vector3.up * 0.85f;
+                    Vector3 braceStart = foot + across * (side * 0.95f) + Vector3.up * 1.25f;
+                    Vector3 braceEnd = armCenter + across * (side * 1.55f) - Vector3.up * 0.85f;
                     Vector3 brace = braceEnd - braceStart;
-                    builder.AddCylinder(braceStart, 0.075f, brace.magnitude, 8,
+                    steel.AddCylinder(braceStart, 0.07f, brace.magnitude, 8,
                         Quaternion.FromToRotation(Vector3.up, brace.normalized));
+                    Vector3 rungStart = foot + across * (side * 1.0f) + Vector3.up * (1.5f + side * 0.2f);
+                    Vector3 rungEnd = armCenter + across * (side * 1.62f) - Vector3.up * 1.5f;
+                    Vector3 rung = rungEnd - rungStart;
+                    steel.AddCylinder(rungStart, 0.045f, rung.magnitude, 6,
+                        Quaternion.FromToRotation(Vector3.up, rung.normalized));
                 }
-                builder.AddBox(armCenter, new Vector3(5.4f, 0.6f, 1.1f), rotation);
-                builder.AddBox(armCenter + Vector3.up * 1.1f, new Vector3(1.1f, 1.8f, 1.1f), rotation);
-                // Sheave bank and crossbar detail make the tower read as lift hardware at a distance.
-                builder.AddCylinder(armCenter + Vector3.up * 0.48f, 0.29f, 5.8f, 12,
+
+                // Crossarm, sheave train and cable catcher.
+                steel.AddBox(armCenter, new Vector3(5.2f, 0.52f, 1.0f), rotation);
+                steel.AddBox(armCenter + Vector3.up * 0.95f, new Vector3(1.0f, 1.7f, 1.0f), rotation);
+                for (int sheave = -3; sheave <= 3; sheave++)
+                {
+                    Vector3 sheaveCenter = armCenter + across * (sheave * 0.72f) + Vector3.up * 0.42f;
+                    steel.AddCylinder(sheaveCenter, 0.24f, 0.55f, 8,
+                        Quaternion.FromToRotation(Vector3.up, across));
+                    steel.AddBox(sheaveCenter + Vector3.up * 0.3f, new Vector3(0.18f, 0.55f, 0.18f), rotation);
+                }
+                steel.AddCylinder(armCenter + Vector3.up * 0.78f, 0.1f, 5.2f, 8,
                     Quaternion.FromToRotation(Vector3.up, across));
+
+                // Ladder up the downhill face, with rungs every half metre.
+                Vector3 ladderBase = foot + direction * 1.35f + across * 0.5f;
+                int rungs = Mathf.Clamp(Mathf.RoundToInt(height / 0.55f), 4, 18);
+                for (int rung = 0; rung <= rungs; rung++)
+                {
+                    Vector3 p = ladderBase + Vector3.up * (0.4f + rung * 0.55f);
+                    steel.AddBox(p, new Vector3(0.9f, 0.055f, 0.055f), rotation);
+                }
+                steel.AddBox(ladderBase + Vector3.up * (height * 0.5f), new Vector3(0.06f, height, 0.06f), rotation);
+                steel.AddBox(ladderBase + across * 0.9f + Vector3.up * (height * 0.5f), new Vector3(0.06f, height, 0.06f), rotation);
+
+                // Number plate and tower identification band.
+                Vector3 plate = foot + direction * 1.55f + Vector3.up * 1.8f;
+                markings.AddBox(plate, new Vector3(0.75f, 0.85f, 0.06f), rotation);
+                markings.AddBox(armCenter + Vector3.up * 0.15f + direction * 0.55f, new Vector3(0.9f, 0.3f, 0.08f), rotation);
+
+                // Orange snow fence guards the downhill side of every third tower.
+                if (i % 3 == 0)
+                {
+                    Vector3 fence = foot + direction * 2.4f;
+                    for (int post = -2; post <= 2; post++)
+                    {
+                        Vector3 p = fence + across * (post * 0.75f);
+                        steel.AddBox(p + Vector3.up * 0.5f, new Vector3(0.08f, 1.0f, 0.08f));
+                    }
+                    markings.AddBox(fence + Vector3.up * 0.72f, new Vector3(3.3f, 0.16f, 0.06f), rotation);
+                    markings.AddBox(fence + Vector3.up * 0.38f, new Vector3(3.3f, 0.16f, 0.06f), rotation);
+                }
             }
-            MeshKit.Create("Towers", builder.ToMesh("Lift towers"), _towerMaterial, visual.Root.transform);
+
+            MeshKit.Create("Tower steel", steel.ToMesh("Lift towers"), _towerMaterial, visual.Root.transform);
+            MeshKit.Create("Tower footings", concrete.ToMesh("Lift footings"), _concreteMaterial, visual.Root.transform);
+            MeshKit.Create("Tower markings", markings.ToMesh("Lift markings"), _snowFenceMaterial, visual.Root.transform);
         }
 
         private void BuildStations(LiftVisual visual, Vector3 basePosition, Vector3 topPosition)
         {
-            MeshBuilder builder = new MeshBuilder();
-            AddStation(builder, basePosition, topPosition);
-            AddStation(builder, topPosition, basePosition);
-            MeshKit.Create("Stations", builder.ToMesh("Lift stations"), _towerMaterial, visual.Root.transform);
+            MeshBuilder concrete = new MeshBuilder();
+            MeshBuilder steel = new MeshBuilder();
+            MeshBuilder glass = new MeshBuilder();
+            MeshBuilder signs = new MeshBuilder();
+            MeshBuilder queue = new MeshBuilder();
+            AddStation(concrete, steel, glass, signs, queue, basePosition, topPosition, true, visual.Lift.Kind);
+            AddStation(concrete, steel, glass, signs, queue, topPosition, basePosition, false, visual.Lift.Kind);
+            MeshKit.Create("Station buildings", concrete.ToMesh("Lift stations"), _concreteMaterial, visual.Root.transform);
+            MeshKit.Create("Station machinery", steel.ToMesh("Lift machinery"), _steelDarkMaterial, visual.Root.transform);
+            MeshKit.Create("Station glazing", glass.ToMesh("Lift glazing"), _glassMaterial, visual.Root.transform);
+            MeshKit.Create("Station signs", signs.ToMesh("Lift signs"), _signMaterial, visual.Root.transform);
+            MeshKit.Create("Queue maze", queue.ToMesh("Lift queue"), _queueMaterial, visual.Root.transform);
         }
 
-        private static void AddStation(MeshBuilder builder, Vector3 position, Vector3 toward)
+        private static void AddStation(MeshBuilder concrete, MeshBuilder steel, MeshBuilder glass, MeshBuilder signs,
+            MeshBuilder queue, Vector3 position, Vector3 toward, bool isBase, LiftKind kind)
         {
             Vector3 direction = toward - position;
             direction.y = 0f;
@@ -861,24 +1044,177 @@ namespace AlpineResort.Game
                 direction = Vector3.forward;
             direction.Normalize();
             Quaternion rotation = Quaternion.LookRotation(direction, Vector3.up);
-            builder.AddBox(position + Vector3.up * 2.4f, new Vector3(9.0f, 4.8f, 7.5f), rotation);
-            builder.AddBox(position + Vector3.up * 5.1f, new Vector3(10.0f, 0.6f, 8.5f), rotation);
-            builder.AddBox(position + Vector3.up * 6.9f, new Vector3(6.4f, 2.8f, 4.2f), rotation);
+            Vector3 across = rotation * Vector3.right;
+            bool surface = kind == LiftKind.Drag;
+            bool gondola = kind == LiftKind.Gondola;
+            float width = gondola ? 11.0f : 8.4f;
+            float depth = gondola ? 9.0f : 7.2f;
+
+            // Platform and apron.
+            concrete.AddBox(position + Vector3.up * 0.3f, new Vector3(width + 2.2f, 0.6f, depth + 2.6f), rotation);
+            concrete.AddBox(position + Vector3.up * 0.62f, new Vector3(width, 0.18f, depth), rotation);
+
+            if (surface)
+            {
+                // Surface tow: open gantry with a return wheel rather than a terminal building.
+                for (int side = -1; side <= 1; side += 2)
+                    steel.AddBox(position + across * (side * 1.8f) + Vector3.up * 2.6f,
+                        new Vector3(0.3f, 5.2f, 0.3f), rotation);
+                steel.AddBox(position + Vector3.up * 5.1f, new Vector3(4.2f, 0.4f, 0.9f), rotation);
+                steel.AddCylinder(position + Vector3.up * 4.6f, 1.35f, 0.38f, 14,
+                    Quaternion.FromToRotation(Vector3.up, across));
+                signs.AddBox(position + across * 3.2f + Vector3.up * 2.3f, new Vector3(1.6f, 1.1f, 0.08f), rotation);
+                return;
+            }
+
+            float buildingHeight = gondola ? 6.0f : 4.6f;
+            concrete.AddBox(position + Vector3.up * (buildingHeight * 0.5f + 0.7f),
+                new Vector3(width, buildingHeight, depth), rotation);
+            concrete.AddBox(position + Vector3.up * (buildingHeight + 1.2f),
+                new Vector3(width + 1.4f, 0.5f, depth + 1.2f), rotation);
+            // Pitched roof panels read as a mountain terminal from above.
+            for (int side = -1; side <= 1; side += 2)
+                concrete.AddBox(position + across * (side * width * 0.25f) + Vector3.up * (buildingHeight + 2.0f),
+                    new Vector3(width * 0.56f, 0.28f, depth + 1.6f), rotation * Quaternion.Euler(0f, 0f, side * 14f));
+
+            // Glazed operator office facing the line.
+            glass.AddBox(position + direction * (depth * 0.5f + 0.03f) + Vector3.up * (buildingHeight - 0.2f),
+                new Vector3(width * 0.7f, 1.3f, 0.08f), rotation);
+            glass.AddBox(position + across * (width * 0.5f + 0.03f) + Vector3.up * (buildingHeight - 1.0f),
+                new Vector3(0.08f, 1.0f, depth * 0.45f), rotation);
+
+            // Bullwheel, drive housing and maintenance crane rail.
+            steel.AddCylinder(position + Vector3.up * 2.1f, 2.35f, 1.0f, 16,
+                Quaternion.FromToRotation(Vector3.up, across));
+            steel.AddBox(position + across * (width * 0.42f) + Vector3.up * 1.6f,
+                new Vector3(2.3f, 1.7f, 2.6f), rotation);
+            steel.AddBox(position + across * (width * 0.42f) + Vector3.up * 2.7f,
+                new Vector3(1.3f, 0.55f, 1.4f), rotation);
+            steel.AddBox(position + Vector3.up * (buildingHeight + 1.55f), new Vector3(width + 1.0f, 0.18f, 0.18f), rotation);
+
+            // Gantry sign with the lift identity band.
+            Vector3 signPosition = position + across * (width * 0.5f + 2.0f) + Vector3.up * 3.4f;
+            for (int side = -1; side <= 1; side += 2)
+                steel.AddBox(signPosition + across * (side * 1.1f) - Vector3.up * 1.7f,
+                    new Vector3(0.14f, 3.4f, 0.14f), rotation);
+            signs.AddBox(signPosition, new Vector3(2.8f, 1.25f, 0.1f), rotation);
+            signs.AddBox(signPosition + Vector3.up * 0.42f, new Vector3(2.6f, 0.16f, 0.12f), rotation);
+
+            if (isBase)
+            {
+                // Switchback queue maze with rope rails and loading gates.
+                Vector3 queueOrigin = position - direction * (depth * 0.5f + 3.2f);
+                for (int lane = 0; lane < 3; lane++)
+                {
+                    for (int post = 0; post < 4; post++)
+                    {
+                        Vector3 p = queueOrigin + across * ((lane - 1) * 1.5f) + direction * (post * 1.35f);
+                        queue.AddBox(p + Vector3.up * 0.55f, new Vector3(0.1f, 1.1f, 0.1f));
+                    }
+                    queue.AddBox(queueOrigin + across * ((lane - 1) * 1.5f) + direction * 2.0f + Vector3.up * 0.95f,
+                        new Vector3(0.06f, 0.06f, 4.1f), rotation);
+                    queue.AddBox(queueOrigin + across * ((lane - 1) * 1.5f) + direction * 2.0f + Vector3.up * 0.55f,
+                        new Vector3(0.06f, 0.06f, 4.1f), rotation);
+                }
+                // Loading gates where riders board.
+                for (int gate = -1; gate <= 1; gate += 2)
+                    steel.AddBox(position - direction * 2.1f + across * (gate * 1.35f) + Vector3.up * 1.0f,
+                        new Vector3(0.12f, 2.0f, 0.12f), rotation);
+            }
+            else
+            {
+                // Unloading deck rails and a small patrol hut beside the top station.
+                for (int side = -1; side <= 1; side += 2)
+                    steel.AddBox(position - direction * 4.2f + across * (side * (width * 0.5f)),
+                        new Vector3(0.12f, 1.1f, 3.0f), rotation);
+                concrete.AddBox(position + across * (width * 0.5f + 2.4f) + Vector3.up * 1.35f,
+                    new Vector3(2.0f, 2.7f, 2.0f), rotation);
+                glass.AddBox(position + across * (width * 0.5f + 2.4f) + Vector3.up * 1.9f,
+                    new Vector3(1.2f, 0.7f, 0.08f), rotation);
+            }
         }
 
-        private Mesh BuildChairMesh()
+        private Mesh BuildChairMesh(int seats)
         {
             MeshBuilder builder = new MeshBuilder();
-            builder.AddBox(new Vector3(0f, 0f, 0f), new Vector3(2.4f, 0.25f, 1.1f));
-            builder.AddBox(new Vector3(0f, 0.55f, -0.45f), new Vector3(2.4f, 1.0f, 0.22f));
-            builder.AddBox(new Vector3(-1.08f, 0.43f, -0.12f), new Vector3(0.16f, 0.88f, 0.76f));
-            builder.AddBox(new Vector3(1.08f, 0.43f, -0.12f), new Vector3(0.16f, 0.88f, 0.76f));
-            builder.AddBox(new Vector3(0f, 1.06f, -0.72f), new Vector3(2.42f, 0.1f, 0.12f));
-            builder.AddBox(new Vector3(-0.42f, 0.09f, 0.65f), new Vector3(0.12f, 0.08f, 0.58f));
-            builder.AddBox(new Vector3(0.42f, 0.09f, 0.65f), new Vector3(0.12f, 0.08f, 0.58f));
-            builder.AddCylinder(new Vector3(0f, 0.1f, 0f), 0.12f, 2.4f, 10);
-            builder.AddCylinder(new Vector3(0f, 1.6f, -0.55f), 0.08f, 1.2f, 8);
-            return builder.ToMesh("Chair");
+            float width = seats > 2 ? 3.8f : 2.4f;
+            builder.AddBox(new Vector3(0f, 0f, 0f), new Vector3(width, 0.25f, 1.1f));
+            builder.AddBox(new Vector3(0f, 0.55f, -0.45f), new Vector3(width, 1.0f, 0.22f));
+            builder.AddBox(new Vector3(-width * 0.45f, 0.43f, -0.12f), new Vector3(0.16f, 0.88f, 0.76f));
+            builder.AddBox(new Vector3(width * 0.45f, 0.43f, -0.12f), new Vector3(0.16f, 0.88f, 0.76f));
+            builder.AddBox(new Vector3(0f, 1.06f, -0.72f), new Vector3(width + 0.02f, 0.1f, 0.12f));
+            // Seat dividers and individual footrests.
+            int dividers = seats - 1;
+            for (int i = 1; i <= dividers; i++)
+            {
+                float x = -width * 0.5f + width * i / seats;
+                builder.AddBox(new Vector3(x, 0.35f, -0.05f), new Vector3(0.08f, 0.55f, 0.8f));
+            }
+            for (int i = 0; i < seats; i++)
+            {
+                float x = -width * 0.5f + width * (i + 0.5f) / seats;
+                builder.AddBox(new Vector3(x, 0.1f, 0.64f), new Vector3(Mathf.Max(0.1f, width / seats * 0.35f), 0.07f, 0.55f));
+            }
+            // Safety bar, hanger arm and grip housing.
+            builder.AddBox(new Vector3(0f, 0.86f, 0.52f), new Vector3(width + 0.05f, 0.1f, 0.1f));
+            builder.AddCylinder(new Vector3(0f, 0.1f, 0f), 0.12f, 2.2f, 10);
+            builder.AddBox(new Vector3(0f, 2.15f, 0f), new Vector3(0.55f, 0.4f, 0.9f));
+            builder.AddCylinder(new Vector3(0f, 2.0f, -0.55f), 0.07f, 1.0f, 8);
+            return builder.ToMesh(seats > 2 ? "Quad chair" : "Double chair");
+        }
+
+        private Mesh BuildGondolaMesh()
+        {
+            MeshBuilder builder = new MeshBuilder();
+            // Enclosed cabin: floor, roof, glazing band and hanger.
+            builder.AddBox(new Vector3(0f, 0f, 0f), new Vector3(2.3f, 0.24f, 2.7f));
+            builder.AddBox(new Vector3(0f, 1.7f, 0f), new Vector3(2.3f, 0.28f, 2.7f));
+            builder.AddBox(new Vector3(0f, 0.95f, -1.3f), new Vector3(2.2f, 1.5f, 0.12f));
+            builder.AddBox(new Vector3(0f, 0.95f, 1.3f), new Vector3(2.2f, 1.5f, 0.12f));
+            builder.AddBox(new Vector3(-1.1f, 0.95f, 0f), new Vector3(0.12f, 1.5f, 2.5f));
+            builder.AddBox(new Vector3(1.1f, 0.95f, 0f), new Vector3(0.12f, 1.5f, 2.5f));
+            builder.AddBox(new Vector3(0f, 1.62f, 1.32f), new Vector3(0.55f, 0.9f, 0.06f));
+            builder.AddBox(new Vector3(0f, 1.62f, -1.32f), new Vector3(0.55f, 0.9f, 0.06f));
+            // Bench seats and ski rack.
+            builder.AddBox(new Vector3(0f, 0.44f, -0.55f), new Vector3(1.9f, 0.18f, 0.7f));
+            builder.AddBox(new Vector3(0f, 0.44f, 0.55f), new Vector3(1.9f, 0.18f, 0.7f));
+            builder.AddBox(new Vector3(0f, 0.75f, 1.4f), new Vector3(1.7f, 1.1f, 0.08f));
+            // Hanger and grip.
+            builder.AddCylinder(new Vector3(0f, 1.9f, 0f), 0.1f, 1.4f, 8);
+            builder.AddBox(new Vector3(0f, 3.3f, 0f), new Vector3(0.55f, 0.4f, 0.9f));
+            builder.AddBox(new Vector3(0f, 3.6f, 0f), new Vector3(0.9f, 0.18f, 0.28f));
+            return builder.ToMesh("Gondola cabin");
+        }
+
+        private Mesh BuildTBarMesh()
+        {
+            MeshBuilder builder = new MeshBuilder();
+            builder.AddBox(new Vector3(0f, 2.2f, 0f), new Vector3(0.5f, 0.35f, 0.8f));
+            builder.AddCylinder(new Vector3(0f, 0.55f, 0f), 0.06f, 1.7f, 8);
+            builder.AddBox(new Vector3(0f, 2.1f, 0f), new Vector3(2.6f, 0.12f, 0.12f));
+            builder.AddBox(new Vector3(-1.25f, 2.0f, 0f), new Vector3(0.16f, 0.3f, 0.16f));
+            builder.AddBox(new Vector3(1.25f, 2.0f, 0f), new Vector3(0.16f, 0.3f, 0.16f));
+            builder.AddBox(new Vector3(-0.55f, 0.32f, 0.15f), new Vector3(0.7f, 0.08f, 0.5f));
+            builder.AddBox(new Vector3(0.55f, 0.32f, 0.15f), new Vector3(0.7f, 0.08f, 0.5f));
+            return builder.ToMesh("T-bar");
+        }
+
+        private Mesh CarrierMeshFor(LiftKind kind)
+        {
+            switch (kind)
+            {
+                case LiftKind.Drag: return _tbarMesh;
+                case LiftKind.Chair2: return _chairMesh;
+                case LiftKind.Gondola: return _gondolaMesh;
+                default: return _chair4Mesh;
+            }
+        }
+
+        private Material CarrierMaterialFor(LiftKind kind)
+        {
+            if (kind == LiftKind.Drag) return _tbarMaterial;
+            if (kind == LiftKind.Gondola) return _cabinMaterial;
+            return _chairMaterial;
         }
 
         private Mesh BuildSkierMesh()
@@ -925,7 +1261,7 @@ namespace AlpineResort.Game
                     AddLift(lift);
                 LiftVisual visual;
                 if (_lifts.TryGetValue(lift.Id, out visual) && visual.Root != null)
-                    visual.Root.SetActive(lift.IsOpen);
+                    visual.Root.SetActive(true);
             }
 
             if (addedRun && rebuildForest && _terrain != null)
@@ -1075,37 +1411,47 @@ namespace AlpineResort.Game
 
         private void AnimateLifts(float delta)
         {
+            float worldToMeters = LiftAlignment.WorldToMeters;
             foreach (KeyValuePair<int, LiftVisual> pair in _lifts)
             {
                 LiftVisual visual = pair.Value;
                 Lift lift = visual.Lift;
                 if (visual.Chairs.Count == 0 || visual.Cable.Count < 2)
                     continue;
-                float speed = (float)(lift.RidersPerHour / 400.0) * 5.5f;
-                visual.ChairPhase = Mathf.Repeat(visual.ChairPhase + delta * speed / Mathf.Max(1f, visual.TotalLength), 1f);
+
+                bool moving = lift.IsOpen && !lift.WindHold;
+                float speed = (float)(lift.LineSpeedMps / Mathf.Max(1f, worldToMeters)) * 0.85f;
+                if (moving)
+                    visual.ChairPhase = Mathf.Repeat(visual.ChairPhase + delta * speed / Mathf.Max(1f, visual.TotalLength), 1f);
+
+                Vector3 lineFlat = new Vector3(lift.TopX - lift.BaseX, 0f, lift.TopZ - lift.BaseZ);
+                if (lineFlat.sqrMagnitude < 0.001f)
+                    lineFlat = Vector3.forward;
+                lineFlat.Normalize();
                 float spacing = 1f / visual.Chairs.Count;
+                // Align each carrier's grip housing with the haul rope.
+                float seatDrop = visual.IsSurfaceTow ? 2.18f : visual.IsGondola ? 3.55f : 2.15f;
+
                 for (int i = 0; i < visual.Chairs.Count; i++)
                 {
                     float phase = Mathf.Repeat(visual.ChairPhase + i * spacing, 1f);
                     bool goingUp = phase < 0.5f;
                     float t = goingUp ? phase * 2f : (1f - phase) * 2f;
-                    Vector3 point = SampleCable(visual, t, goingUp ? 1.8f : -1.8f);
+                    float lateral = visual.IsSurfaceTow ? (goingUp ? 0.55f : -0.55f) : goingUp ? 1.8f : -1.8f;
+                    Vector3 point = SampleLiftCable(visual, t, lateral);
                     Transform chair = visual.Chairs[i];
-                    Vector3 direction = Vector3.up;
-                    chair.position = point - Vector3.up * 3.1f;
-                    chair.rotation = Quaternion.LookRotation(
-                        (new Vector3(lift.TopX, 0f, lift.TopZ) - new Vector3(lift.BaseX, 0f, lift.BaseZ)).normalized,
-                        direction);
+                    chair.position = point - Vector3.up * seatDrop;
+                    float sway = Mathf.Sin(Time.time * (lift.WindHold ? 2.4f : 1.2f) + i * 0.7f) *
+                        (lift.WindHold ? 4.5f : moving ? 1.4f : 0.3f);
+                    chair.rotation = Quaternion.LookRotation(goingUp ? lineFlat : -lineFlat, Vector3.up) *
+                        Quaternion.Euler(0f, 0f, visual.IsSurfaceTow ? 0f : sway);
                 }
             }
         }
 
         public Vector3 SampleCable(LiftVisual visual, float t, float lateral)
         {
-            Lift lift = visual.Lift;
-            Vector3 basePosition = new Vector3(lift.BaseX, AlpineTerrain.SampleHeight(lift.BaseX, lift.BaseZ), lift.BaseZ);
-            Vector3 topPosition = new Vector3(lift.TopX, AlpineTerrain.SampleHeight(lift.TopX, lift.TopZ), lift.TopZ);
-            return CablePoint(basePosition, topPosition, Mathf.Clamp01(t), lateral);
+            return SampleLiftCable(visual, Mathf.Clamp01(t), lateral);
         }
 
         private void UpdateCrowd(float delta, ResortSim sim)

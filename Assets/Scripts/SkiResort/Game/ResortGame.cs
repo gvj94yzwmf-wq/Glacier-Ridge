@@ -32,7 +32,7 @@ namespace AlpineResort.Game
     public static class SaveSlotStore
     {
         public const int SlotCount = 3;
-        public const int CurrentSchemaVersion = 2;
+        public const int CurrentSchemaVersion = 3;
         private const string Prefix = "GlacierRidge.SaveSlot.";
         public static string LastLoadError = "";
 
@@ -117,6 +117,17 @@ namespace AlpineResort.Game
                     data.SchemaVersion = 2;
                     continue;
                 }
+
+                if (data.SchemaVersion == 2)
+                {
+                    // Version 3 adds lift engineering, wear, service history and tower data.
+                    // The old checksum covers a smaller JSON shape, so re-sign the migrated
+                    // state once; RestoreState then fills the new lift detail from its legacy
+                    // condition value.
+                    data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
+                    data.SchemaVersion = 3;
+                    continue;
+                }
                 return false;
             }
 
@@ -173,6 +184,8 @@ namespace AlpineResort.Game
         public string Status = "";
         public float StatusUntil;
         public int SelectedRunId = -1;
+        public int SelectedLiftId = -1;
+        public string PendingLiftSurvey = "";
 
         public BuildTool Tool = BuildTool.None;
         public LiftKind ToolLiftKind = LiftKind.Chair4;
@@ -365,6 +378,8 @@ namespace AlpineResort.Game
                 Status = "";
                 StatusUntil = 0f;
                 SelectedRunId = -1;
+                SelectedLiftId = -1;
+                PendingLiftSurvey = "";
                 Tool = BuildTool.None;
                 HasFirstPoint = false;
                 AwaitingBuildConfirmation = false;
@@ -1027,7 +1042,10 @@ namespace AlpineResort.Game
             Lift lift;
             string error;
             if (Sim.TryBuildLift(LiftKind.Chair4, basePoint.x, basePoint.z, summit.x, summit.z, length, vertical, true, out lift, out error))
+            {
                 Visuals.AddLift(lift);
+                SelectedLiftId = lift.Id;
+            }
             else
                 Debug.LogWarning("Could not seed the starting lift: " + error);
 
@@ -1212,20 +1230,36 @@ namespace AlpineResort.Game
             for (int attempt = 0; attempt < Sim.Lifts.Count; attempt++)
             {
                 _focusLiftIndex = (_focusLiftIndex + 1) % Sim.Lifts.Count;
-                Lift lift = Sim.Lifts[_focusLiftIndex];
-                if (!lift.IsOpen)
-                    continue;
-
-                float x = (lift.BaseX + lift.TopX) * 0.5f;
-                float z = (lift.BaseZ + lift.TopZ) * 0.5f;
-                float y = AlpineTerrain.SampleHeight(x, z) + 24f;
-                float distance = Mathf.Clamp((float)lift.LengthM * 0.55f, 170f, 470f);
-                Orbit.FocusOn(new Vector3(x, y, z), distance);
-                SetStatus("Camera focused on " + lift.Name + ".", 4f);
-                return;
+                FocusLift(Sim.Lifts[_focusLiftIndex].Id);
+                if (SelectedLiftId == Sim.Lifts[_focusLiftIndex].Id)
+                    return;
             }
+        }
 
-            SetStatus("All lifts are closed. Open one to focus its route.", 4f);
+        /// <summary>Selects a lift, frames its span and opens its inspection card in the Resort tab.</summary>
+        public bool FocusLift(int liftId)
+        {
+            if (Orbit == null || Sim == null)
+                return false;
+            Lift lift = Sim.FindLift(liftId);
+            if (lift == null)
+            {
+                SetStatus("That lift is no longer on the mountain.", 3f);
+                return false;
+            }
+            SelectedLiftId = liftId;
+            float x = (lift.BaseX + lift.TopX) * 0.5f;
+            float z = (lift.BaseZ + lift.TopZ) * 0.5f;
+            float y = AlpineTerrain.SampleHeight(x, z) + 24f;
+            float distance = Mathf.Clamp((float)lift.LengthM * 0.55f, 170f, 470f);
+            Orbit.FocusOn(new Vector3(x, y, z), distance);
+            SetStatus("Camera focused on " + lift.Name + (lift.IsOpen ? "." : " (stopped)."), 4f);
+            return true;
+        }
+
+        public void ClearLiftSelection()
+        {
+            SelectedLiftId = -1;
         }
 
         public void SetSpeed(int index)
@@ -1503,6 +1537,7 @@ namespace AlpineResort.Game
             AwaitingBuildConfirmation = false;
             PendingWarning = "";
             PendingAdvisory = "";
+            PendingLiftSurvey = "";
             PendingCost = 0f;
             if (_buildBoundary != null)
                 _buildBoundary.SetActive(false);
@@ -1624,7 +1659,10 @@ namespace AlpineResort.Game
                 {
                     PendingCost = (float)LiftSpec.Get(ToolLiftKind).BuildCost(length);
                     List<Vector3> groundRoute = Visuals.BuildLiftRoute(FirstPoint, CursorPoint, 24);
-                    PendingAdvisory = GetLiftConnectionAdvisory(CursorPoint);
+                    LiftSurvey survey = LiftAlignment.Survey(groundRoute, ToolLiftKind);
+                    PendingLiftSurvey = survey.Summary;
+                    PendingAdvisory = GetLiftConnectionAdvisory(CursorPoint) +
+                        (string.IsNullOrEmpty(survey.Warning) ? "" : " · " + survey.Warning);
                     float rise = vertical;
                     PendingWarning = !PathInsidePlayableSlope(groundRoute) ? "Keep both terminals and the full lift line inside the skiable mountain boundary."
                         : length < 120f ? "Too short: a lift line needs at least 120 m. Move the terminals farther apart."
@@ -1859,12 +1897,16 @@ namespace AlpineResort.Game
                     Visuals.AddLift(lift);
                     Visuals.SyncResort(Sim, false);
                     Sim.RefreshServedRuns();
+                    SelectedLiftId = lift.Id;
                     int reachedRuns = 0;
                     for (int i = 0; i < Sim.Runs.Count; i++)
                         if (Sim.Runs[i].IsOpen && Sim.Runs[i].Served) reachedRuns++;
-                    SetStatus("Built " + lift.Name + ". It now serves " + reachedRuns + " open trail(s) and adds about " +
-                        Mathf.RoundToInt((float)(lift.RidersPerHour * 7.0 * 0.62 * Sim.StaffingRatio)).ToString("N0") + " daily seats. Upkeep " +
-                        LoanBook.FormatMoney(lift.DailyUpkeep) + "/day.", 8f);
+                    double seats = LiftEngineering.ProjectedDailySeats(lift.Kind, Sim.StaffingRatio,
+                        Sim.Tech.LiftThroughputBonus, Sim.OperatingHours);
+                    SetStatus("Built " + lift.Name + " · " + lift.TowerCount + " towers · " +
+                        lift.RideTimeMinutes.ToString("0.0") + " min ride · serves " + reachedRuns + " open trail(s) · about " +
+                        Mathf.RoundToInt((float)seats).ToString("N0") + " daily seats · upkeep " +
+                        LoanBook.FormatMoney(lift.DailyUpkeep) + "/day plus power. Inspect it in the Resort tab.", 10f);
                 }
                 catch (Exception exception)
                 {

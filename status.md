@@ -34,6 +34,7 @@ Updated: 2026-12-05
 - The pure `SkiResort.Sim` assembly was compiled with the .NET 8 SDK at 0 warnings and 0 errors; the terrain survey also compiled against a Unity API stub.
 - All scripts under `Assets/Scripts` pass a Roslyn C# syntax parse.
 - Existing NUnit suite: 11 of 12 pass. The one failure (`DailyReportExplainsVisitorGroupsAndNextAction` expects the visitor mix to say "Beginners" while the unchanged report says "First-timers") reproduces on HEAD once its missing `FreshSnowCm` compile error is patched, so it predates this lift work.
+- Lift engineering tests: 8 of 8 pass headlessly in Unity 6000.6.4f1 EditMode and in a plain NUnit host, covering component wear and overdue service, wind holds and tower-driven wind limits, queue/wait math, per-component replacement, legacy save migration and save round-trip.
 - A headless 370-day simulation exercised lift construction, wear, breakdowns, overhaul, save/restore and legacy migration without exceptions.
 - All game and UI scripts also compile semantically against Unity 2021 reference assemblies with small URP stubs (0 warnings, 0 errors). The actual Unity 6 project was not opened, built or run here, and no live in-game visual inspection was performed.
 - No `.meta` files were manually edited.

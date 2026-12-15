@@ -67,5 +67,5 @@
         "*.sln": "*.csproj",
         "*.slnx": "*.csproj"
     },
-    "dotnet.defaultSolution": "e49e562b966e45d10f53d0970f93998060868528c50e47c2.slnx"
+    "dotnet.defaultSolution": "Glacier-Ridge.slnx"
 }

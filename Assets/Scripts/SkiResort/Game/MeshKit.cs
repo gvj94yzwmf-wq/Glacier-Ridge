@@ -148,7 +148,8 @@ namespace AlpineResort.Game
 
         private void EnsureMinimumTriangleCount(int minimumTriangleCount)
         {
-            if (minimumTriangleCount <= 0)
+            // Subdividing an empty mesh can never reach the target, so stop here.
+            if (minimumTriangleCount <= 0 || Triangles.Count < 3)
                 return;
 
             var oldTriangles = new List<int>(Triangles.Count);

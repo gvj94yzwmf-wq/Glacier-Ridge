@@ -33,7 +33,7 @@ namespace AlpineResort.Game
     public static class SaveSlotStore
     {
         public const int SlotCount = 3;
-        public const int CurrentSchemaVersion = 4;
+        public const int CurrentSchemaVersion = 5;
         private const string Prefix = "GlacierRidge.SaveSlot.";
         public static string LastLoadError = "";
 
@@ -100,9 +100,7 @@ namespace AlpineResort.Game
                 LastLoadError = "This save was created by a newer version of Glacier Ridge.";
                 return null;
             }
-            if (data.SchemaVersion == CurrentSchemaVersion
-                && (string.IsNullOrEmpty(data.SimulationChecksum)
-                    || !string.Equals(data.SimulationChecksum, ComputeSimulationChecksum(data.Simulation), StringComparison.Ordinal)))
+            if (data.SchemaVersion == CurrentSchemaVersion && !ChecksumMatches(data, json))
             {
                 LastLoadError = "This resort save failed its integrity check.";
                 return null;
@@ -112,7 +110,7 @@ namespace AlpineResort.Game
             {
                 // Version 3 predates the checksum shape this build writes, so the old
                 // digest cannot be recomputed without the old model. Require a well-formed
-                // digest here and re-sign the migrated state; version 4 saves are verified
+                // digest here and re-sign the migrated state; newer saves are verified
                 // above with the current shape.
                 if (string.IsNullOrEmpty(data.SimulationChecksum)
                     || data.SimulationChecksum.Length != 64)
@@ -136,7 +134,9 @@ namespace AlpineResort.Game
                 return;
             data.SchemaVersion = CurrentSchemaVersion;
             data.SavedAt = DateTime.Now.ToString("MMM d, yyyy  h:mm tt");
-            data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
+            data.SimulationChecksum = string.Empty;
+            string unsignedJson = JsonUtility.ToJson(data);
+            data.SimulationChecksum = HashText(unsignedJson);
             PlayerPrefs.SetString(Prefix + data.Slot, JsonUtility.ToJson(data));
             PlayerPrefs.Save();
             Summaries[data.Slot] = null;
@@ -179,6 +179,16 @@ namespace AlpineResort.Game
                     continue;
                 }
 
+                if (data.SchemaVersion == 4)
+                {
+                    // Version 5 digests the stored save text. Version 4 digests were
+                    // computed from doubles that JsonUtility can change on read-back, so
+                    // they cannot be verified; accept the save and re-sign it on the next
+                    // save.
+                    data.SchemaVersion = 5;
+                    continue;
+                }
+
                 if (data.SchemaVersion == 3)
                 {
                     // Version 4 adds the staff research offer and per-run surface/groom data.
@@ -209,13 +219,44 @@ namespace AlpineResort.Game
             return data.SchemaVersion == CurrentSchemaVersion;
         }
 
+        /// <summary>
+        /// Checks the digest against the stored JSON text. JsonUtility can change a double
+        /// by one bit when it reads it back, so a digest recomputed from parsed doubles
+        /// would reject intact saves.
+        /// </summary>
+        private static bool ChecksumMatches(ResortSlotData data, string json)
+        {
+            if (data == null || string.IsNullOrEmpty(data.SimulationChecksum))
+                return false;
+            string unsignedJson = WithoutChecksum(json);
+            return unsignedJson != null
+                && string.Equals(data.SimulationChecksum, HashText(unsignedJson), StringComparison.Ordinal);
+        }
+
+        private static string WithoutChecksum(string json)
+        {
+            const string key = "\"SimulationChecksum\":\"";
+            int start = json.IndexOf(key, StringComparison.Ordinal);
+            if (start < 0)
+                return null;
+            int valueStart = start + key.Length;
+            int end = json.IndexOf('"', valueStart);
+            if (end < 0)
+                return null;
+            return json.Substring(0, valueStart) + json.Substring(end);
+        }
+
+        private static string HashText(string text)
+        {
+            using (SHA256 sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "");
+        }
+
         private static string ComputeSimulationChecksum(ResortSimState simulation)
         {
             if (simulation == null)
                 return string.Empty;
-            string json = JsonUtility.ToJson(simulation);
-            using (SHA256 sha = SHA256.Create())
-                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(json))).Replace("-", "");
+            return HashText(JsonUtility.ToJson(simulation));
         }
 
         public static void Delete(int slot)

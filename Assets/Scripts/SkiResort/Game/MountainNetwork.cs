@@ -194,13 +194,47 @@ namespace AlpineResort.Game
             }
         }
 
+        /// <summary>Whistler's real path for a saved run, matched by name and endpoints.</summary>
+        public static List<Vector3> SavedRunPath(MountainProfile profile, Run run)
+        {
+            if (run == null || string.IsNullOrEmpty(run.Name))
+                return null;
+            TrailRoute[] trails = TrailRoster(profile);
+            for (int i = 0; i < trails.Length; i++)
+            {
+                TrailRoute route = trails[i];
+                if (!string.Equals(route.Name, run.Name, StringComparison.Ordinal)
+                    || route.Points == null)
+                    continue;
+                if (Mathf.Abs(route.Top.x - run.TopX) > 3f || Mathf.Abs(route.Top.y - run.TopZ) > 3f
+                    || Mathf.Abs(route.Bottom.x - run.BottomX) > 3f
+                    || Mathf.Abs(route.Bottom.y - run.BottomZ) > 3f)
+                    continue;
+                return BuildRoutePath(route.Points);
+            }
+            return null;
+        }
+
         private static List<Vector3> BuildRoutePath(IReadOnlyList<Vector2> points)
         {
-            List<Vector3> path = new List<Vector3>(points.Count);
+            // OSM polylines can run for hundreds of metres between vertices; sample the
+            // terrain along each segment so difficulty and the ribbon see the relief.
+            // Distances are world units, so convert the 12 m step for the active profile.
+            float sampleStep = 12f / AlpineTerrain.HorizontalWorldToMeters;
+            List<Vector3> path = new List<Vector3>(points.Count * 4);
             for (int i = 0; i < points.Count; i++)
             {
                 Vector2 point = points[i];
                 path.Add(new Vector3(point.x, AlpineTerrain.SampleHeight(point.x, point.y), point.y));
+                if (i + 1 >= points.Count)
+                    continue;
+                Vector2 next = points[i + 1];
+                int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(point, next) / sampleStep));
+                for (int s = 1; s < steps; s++)
+                {
+                    Vector2 sample = Vector2.Lerp(point, next, (float)s / steps);
+                    path.Add(new Vector3(sample.x, AlpineTerrain.SampleHeight(sample.x, sample.y), sample.y));
+                }
             }
             return path;
         }

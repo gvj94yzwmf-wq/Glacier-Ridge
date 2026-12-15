@@ -37,6 +37,20 @@ namespace AlpineResort.Tests
         }
 
         [Test]
+        public void PaidGroomingUpdatesSurfaceAndGroomDay()
+        {
+            var sim = NewResort();
+            var run = sim.Runs[0];
+            run.SnowQuality = 60.0;
+            run.SnowDepthCm = 60.0;
+            run.LastGroomedDay = -1;
+
+            Assert.That(sim.TryGroomNow(run.Id, out string error), Is.True, error);
+            Assert.That(run.LastGroomedDay, Is.EqualTo(sim.Day));
+            Assert.That(run.Surface, Is.EqualTo(SnowSurface.Groomed));
+        }
+
+        [Test]
         public void DailyReportExplainsVisitorGroupsAndNextAction()
         {
             var sim = NewResort();

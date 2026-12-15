@@ -795,6 +795,8 @@ namespace AlpineResort.Sim
                 Cash -= cost;
                 run.SnowQuality = Math.Min(100.0, run.SnowQuality + 26.0);
                 run.SnowQuality = Math.Max(run.SnowQuality, 78.0);
+                run.LastGroomedDay = Day;
+                run.Surface = SnowSurfaceModel.Classify(run, Weather.Current, Weather.Temperature, Day);
                 Message = "Groomed " + run.Name + " tonight.";
                 return true;
             }

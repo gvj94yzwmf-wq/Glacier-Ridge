@@ -10,6 +10,9 @@ namespace AlpineResort.Game
     /// <summary>You, on skis. Press F from the resort view to drop in on a run.</summary>
     public sealed class SkiPlayer : MonoBehaviour
     {
+        private const float BodyClearanceM = 0.6f;
+        private const float TrackClearanceM = 0.15f;
+
         public bool Active;
         public bool Finished;
         public float SpeedKmh;
@@ -39,7 +42,10 @@ namespace AlpineResort.Game
             _body.SetParent(transform, false);
             _body.gameObject.SetActive(false);
 
-            _tracks = SkiTracks.Attach(_body.gameObject, -0.56f);
+            // Keep both trail centres 0.15 m above the snow in the same vertical units
+            // as the body, so uneven terrain cannot hide them on any profile.
+            _tracks = SkiTracks.Attach(_body.gameObject,
+                (TrackClearanceM - BodyClearanceM) / CurrentVerticalWorldToMeters);
         }
 
         private GameObject BuildBody()
@@ -233,7 +239,8 @@ namespace AlpineResort.Game
             _position.x = Mathf.Clamp(_position.x, -half, half);
             _position.z = Mathf.Clamp(_position.z, -half, half);
 
-            float terrainHeight = AlpineTerrain.SampleHeight(_position.x, _position.z) + 0.6f / verticalToMeters;
+            float terrainHeight = AlpineTerrain.SampleHeight(_position.x, _position.z)
+                + BodyClearanceM / verticalToMeters;
             if (_grounded)
             {
                 _position.y = Mathf.Lerp(_position.y, terrainHeight, 1f - Mathf.Exp(-25f * delta));

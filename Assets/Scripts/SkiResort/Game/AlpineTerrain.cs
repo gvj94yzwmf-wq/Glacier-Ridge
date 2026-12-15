@@ -1006,6 +1006,14 @@ namespace AlpineResort.Game
             for (int i = chunk.childCount - 1; i >= 0; i--)
             {
                 GameObject child = chunk.GetChild(i).gameObject;
+                MeshFilter filter = child.GetComponent<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null)
+                {
+                    if (Application.isPlaying)
+                        Destroy(filter.sharedMesh);
+                    else
+                        DestroyImmediate(filter.sharedMesh);
+                }
                 if (Application.isPlaying)
                     Destroy(child);
                 else

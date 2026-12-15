@@ -36,6 +36,17 @@ namespace AlpineResort.Tests
         }
 
         [Test]
+        public void DeepRecentGroomStaysGroomedUnlessFreshSnowFalls()
+        {
+            // Deep, high-quality snow used to hit the powder fallback before the cat pass.
+            Run run = NewRun(97.0, 115.0, 12, 0.0);
+            Assert.That(SnowSurfaceModel.Classify(run, WeatherKind.Clear, -8.0, 12),
+                Is.EqualTo(SnowSurface.Groomed));
+            Assert.That(SnowSurfaceModel.Classify(run, WeatherKind.PowderDump, -8.0, 12),
+                Is.EqualTo(SnowSurface.Powder));
+        }
+
+        [Test]
         public void ThinOrScrapedCoverClassifiesAsIce()
         {
             Assert.That(SnowSurfaceModel.Classify(NewRun(34.0, 80.0, -1), WeatherKind.Clear, -4.0, 5),

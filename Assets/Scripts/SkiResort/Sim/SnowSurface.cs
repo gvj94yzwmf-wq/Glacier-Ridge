@@ -37,12 +37,15 @@ namespace AlpineResort.Sim
             // trail that was groomed the night before.
             if (freshSnow && cold && run.SnowQuality >= 78.0 && run.SnowDepthCm >= 70.0)
                 return SnowSurface.Powder;
-            if (run.SnowQuality >= 93.0 && run.SnowDepthCm >= 110.0 && run.VisitsYesterday < 170.0)
-                return SnowSurface.Powder;
 
             // The cat leaves corduroy that survives until traffic or melt wears it out.
+            // Check the groom first: a freshly groomed deep base still rides as corduroy,
+            // not as the untracked-powder fallback below.
             if (run.LastGroomedDay >= day - 1 && run.SnowQuality >= 58.0)
                 return SnowSurface.Groomed;
+
+            if (run.SnowQuality >= 93.0 && run.SnowDepthCm >= 110.0 && run.VisitsYesterday < 170.0)
+                return SnowSurface.Powder;
 
             if (run.SnowQuality < 58.0)
                 return SnowSurface.Ice;

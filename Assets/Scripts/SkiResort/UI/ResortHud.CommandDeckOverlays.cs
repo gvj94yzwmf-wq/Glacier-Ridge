@@ -93,33 +93,41 @@ namespace AlpineResort.UI
 
         private void DrawDeckMenuChooser(Rect rect, MountainProfile selected)
         {
-            GUI.Label(new Rect(rect.x, rect.y, rect.width - 10f, 16f), "NEW RESORT  /  START HERE", _deckEyebrow);
-            GUI.Label(new Rect(rect.x, rect.y + 18f, rect.width - 10f, 27f), "Choose your mountain", _h2);
+            // One scroll container for the whole chooser, so a short window can still
+            // reach the save cards and their Continue / Replace buttons.
+            float width = Mathf.Max(200f, rect.width - 16f);
+            float cardY = 53f;
+            float saveY = cardY + 166f;
+            float saveCardY = saveY + 23f;
+            const float slotCardHeight = 226f;
+            float contentHeight = saveCardY + slotCardHeight + 8f;
+            _deckMenuChooserScroll = GUI.BeginScrollView(rect, _deckMenuChooserScroll,
+                new Rect(0f, 0f, width, contentHeight), false, contentHeight > rect.height);
 
-            float cardY = rect.y + 53f;
+            GUI.Label(new Rect(0f, 0f, width - 10f, 16f), "NEW RESORT  /  START HERE", _deckEyebrow);
+            GUI.Label(new Rect(0f, 18f, width - 10f, 27f), "Choose your mountain", _h2);
+
             float gap = 12f;
-            float cardWidth = (rect.width - gap * 2f) / 3f;
-            DrawDeckMenuMountain(new Rect(rect.x, cardY, cardWidth, 78f), "STRATTON  /  VERMONT",
+            float cardWidth = (width - gap * 2f) / 3f;
+            DrawDeckMenuMountain(new Rect(0f, cardY, cardWidth, 78f), "STRATTON  /  VERMONT",
                 "2,000 ft vertical · classic New England", selected == MountainProfile.Stratton, 0);
-            DrawDeckMenuMountain(new Rect(rect.x + cardWidth + gap, cardY, cardWidth, 78f), "WHISTLER  /  BC",
+            DrawDeckMenuMountain(new Rect(cardWidth + gap, cardY, cardWidth, 78f), "WHISTLER  /  BC",
                 "Two peaks · big alpine terrain", selected == MountainProfile.WhistlerBlackcomb, 2);
-            DrawDeckMenuMountain(new Rect(rect.x + (cardWidth + gap) * 2f, cardY, cardWidth, 78f), "DENVER  /  FRONT RANGE",
+            DrawDeckMenuMountain(new Rect((cardWidth + gap) * 2f, cardY, cardWidth, 78f), "DENVER  /  FRONT RANGE",
                 "High plains · Rocky Mountain foothills", selected == MountainProfile.DenverFrontRange, 1);
 
-            DrawDeckMenuLayout(new Rect(rect.x, cardY + 91f, rect.width, 58f));
+            DrawDeckMenuLayout(new Rect(0f, cardY + 91f, width, 58f));
 
-            float saveY = cardY + 166f;
-            GUI.Label(new Rect(rect.x, saveY, rect.width - 10f, 16f), "CONTINUE A RESORT", _deckEyebrow);
-            float saveCardY = saveY + 23f;
-            float saveHeight = Mathf.Max(164f, Mathf.Min(226f, rect.yMax - saveCardY - 4f));
+            GUI.Label(new Rect(0f, saveY, width - 10f, 16f), "CONTINUE A RESORT", _deckEyebrow);
             float saveGap = 10f;
-            float saveWidth = (rect.width - saveGap * 2f) / 3f;
+            float saveWidth = (width - saveGap * 2f) / 3f;
             for (int i = 0; i < SaveSlotStore.SlotCount; i++)
             {
-                ResortSlotData data = SaveSlotStore.Load(i);
-                string loadError = SaveSlotStore.LastLoadError;
-                DrawDeckSaveSlot(new Rect(rect.x + i * (saveWidth + saveGap), saveCardY, saveWidth, saveHeight), i, data, loadError, selected);
+                ResortSlotData data = SaveSlotStore.LoadSummary(i, out string loadError);
+                DrawDeckSaveSlot(new Rect(i * (saveWidth + saveGap), saveCardY, saveWidth, slotCardHeight),
+                    i, data, loadError, selected);
             }
+            GUI.EndScrollView();
         }
 
         private void DrawDeckMenuMountain(Rect rect, string title, string subtitle, bool selected, int index)
@@ -163,29 +171,41 @@ namespace AlpineResort.UI
             GUI.color = Color.white;
 
             float contentY = card.y + 43f;
+            bool tight = card.height < 150f;
             if (data == null || data.Simulation == null)
             {
                 if (string.IsNullOrEmpty(loadError))
                 {
-                    GUI.Label(new Rect(card.x + 14f, contentY + 7f, card.width - 28f, 30f), "+", new GUIStyle(_deckDisplay) { alignment = TextAnchor.MiddleLeft, normal = { textColor = DeckAccent } });
-                    GUI.Label(new Rect(card.x + 14f, contentY + 40f, card.width - 28f, 22f), "EMPTY SLOT", _label);
-                    GUI.Label(new Rect(card.x + 14f, contentY + 61f, card.width - 28f, 34f), "Ready for a new resort.", _small);
+                    if (tight)
+                    {
+                        GUI.Label(new Rect(card.x + 14f, contentY, card.width - 28f, 20f), "EMPTY SLOT", _label);
+                    }
+                    else
+                    {
+                        GUI.Label(new Rect(card.x + 14f, contentY + 7f, card.width - 28f, 30f), "+", new GUIStyle(_deckDisplay) { alignment = TextAnchor.MiddleLeft, normal = { textColor = DeckAccent } });
+                        GUI.Label(new Rect(card.x + 14f, contentY + 40f, card.width - 28f, 22f), "EMPTY SLOT", _label);
+                        GUI.Label(new Rect(card.x + 14f, contentY + 61f, card.width - 28f, 34f), "Ready for a new resort.", _small);
+                    }
                 }
                 else
                 {
                     GUI.Label(new Rect(card.x + 14f, contentY, card.width - 28f, 20f), "SAVE NEEDS ATTENTION", _label);
-                    GUI.Label(new Rect(card.x + 14f, contentY + 23f, card.width - 28f, 52f), loadError, _small);
+                    if (!tight)
+                        GUI.Label(new Rect(card.x + 14f, contentY + 23f, card.width - 28f, 52f), loadError, _small);
                 }
             }
             else
             {
                 GUI.Label(new Rect(card.x + 14f, contentY, card.width - 28f, 22f),
                     string.IsNullOrEmpty(data.ResortName) ? "GLACIER RIDGE" : data.ResortName.ToUpperInvariant(), _label);
-                GUI.Label(new Rect(card.x + 14f, contentY + 24f, card.width - 28f, 38f),
-                    data.HoursPlayed.ToString("0.0") + " hours  ·  " + data.SeasonsCompleted + " seasons\n" +
-                    "Day " + data.Day + "  ·  " + MountainLabel(data.Mountain), _small);
-                GUI.Label(new Rect(card.x + 14f, contentY + 70f, card.width - 28f, 18f),
-                    MountainNetwork.LayoutName(data.Layout), _deckTopMetric);
+                if (!tight)
+                {
+                    GUI.Label(new Rect(card.x + 14f, contentY + 24f, card.width - 28f, 38f),
+                        data.HoursPlayed.ToString("0.0") + " hours  ·  " + data.SeasonsCompleted + " seasons\n" +
+                        "Day " + data.Day + "  ·  " + MountainLabel(data.Mountain), _small);
+                    GUI.Label(new Rect(card.x + 14f, contentY + 70f, card.width - 28f, 18f),
+                        MountainNetwork.LayoutName(data.Layout), _deckTopMetric);
+                }
             }
 
             float buttonY = card.yMax - 43f;
@@ -253,7 +273,7 @@ namespace AlpineResort.UI
             Rect progress = new Rect(bodyX, panel.yMax - 92f, bodyWidth, 5f);
             DrawDeckBar(progress, (_tutorialStep + 1f) / TutorialTitles.Length, DeckAccent);
             GUI.Label(new Rect(bodyX, panel.yMax - 81f, bodyWidth, 16f),
-                "STEP " + (_tutorialStep + 1) + "  /  " + TutorialTitles.Length + "   ·   YOU CAN REOPEN THIS GUIDE FROM THE HELP MENU", _deckTopMetric);
+                "STEP " + (_tutorialStep + 1) + "  /  " + TutorialTitles.Length + "   ·   CLOSE WHEN YOU ARE READY", _deckTopMetric);
 
             float buttonY = panel.yMax - 48f;
             if (GUI.Button(new Rect(panel.x + 22f, buttonY, 84f, 31f), "SKIP", _smallButton))
@@ -288,6 +308,9 @@ namespace AlpineResort.UI
                     "Net worth  " + LoanBook.FormatMoney(Game.Sim.NetWorth) + "     ·     " + LoanBook.FormatMoney(Game.Sim.Cash) + " cash", _label);
                 GUI.Label(new Rect(_seasonCard.x + 22f, _seasonCard.y + 121f, _seasonCard.width - 44f, 32f),
                     "The mountain is quiet. Review the run, then begin again from the resort menu.", _small);
+                if (GUI.Button(new Rect(_seasonCard.x + 22f, _seasonCard.yMax - 52f,
+                    _seasonCard.width - 44f, 34f), "MAIN MENU", _button))
+                    Game.MenuOpen = true;
                 return;
             }
 
@@ -316,6 +339,7 @@ namespace AlpineResort.UI
         }
 
         private Rect _boardMeetingRect;
+        private Vector2 _deckMenuChooserScroll;
 
         /// <summary>The monthly C-class board room: three projects, one funded per meeting.</summary>
         private void DrawBoardMeeting()
@@ -328,33 +352,39 @@ namespace AlpineResort.UI
             GUI.color = Color.white;
 
             float width = Mathf.Min(600f, Screen.width - 28f);
-            float height = 348f;
+            float height = Mathf.Min(348f, Screen.height - 24f);
             _boardMeetingRect = new Rect((Screen.width - width) * 0.5f,
-                (Screen.height - height) * 0.5f, width, height);
+                Mathf.Max(12f, (Screen.height - height) * 0.5f), width, height);
+            bool shortPanel = height < 340f;
             DrawDeckPanel(_boardMeetingRect, new Color(0.027f, 0.05f, 0.075f, 0.995f), true);
 
             GUI.Label(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.y + 20f,
                 _boardMeetingRect.width - 48f, 16f), "C-CLASS BOARD ROOM", _deckEyebrow);
             GUI.Label(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.y + 40f,
                 _boardMeetingRect.width - 48f, 34f), "THREE PROJECTS ON THE TABLE", _h1);
-            GUI.Label(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.y + 84f,
-                _boardMeetingRect.width - 48f, 18f), "Fund one project this month, or decline and keep the cash.", _small);
+            if (!shortPanel)
+            {
+                GUI.Label(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.y + 84f,
+                    _boardMeetingRect.width - 48f, 18f), "Fund one project this month, or decline and keep the cash.", _small);
+            }
 
-            float y = _boardMeetingRect.y + 112f;
-            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, 38f),
+            float buttonHeight = shortPanel ? 30f : 38f;
+            float step = shortPanel ? 38f : 46f;
+            float y = _boardMeetingRect.y + (shortPanel ? 78f : 112f);
+            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, buttonHeight),
                 "Open a new groomed piste", _deckChoice))
                 AcceptBoard("new_run");
-            y += 46f;
-            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, 38f),
+            y += step;
+            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, buttonHeight),
                 "Build a level-4 chairlift", _deckChoice))
                 AcceptBoard("new_lift");
-            y += 46f;
-            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, 38f),
+            y += step;
+            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, y, _boardMeetingRect.width - 48f, buttonHeight),
                 "Install a snowmaking machine", _deckChoice))
                 AcceptBoard("snow_cannons");
 
-            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.yMax - 62f,
-                _boardMeetingRect.width - 48f, 38f), "Decline this month's proposals", _button))
+            if (GUI.Button(new Rect(_boardMeetingRect.x + 24f, _boardMeetingRect.yMax - (shortPanel ? 50f : 62f),
+                _boardMeetingRect.width - 48f, buttonHeight), "Decline this month's proposals", _button))
             {
                 Game.Sim.DeclineBoardMeeting();
                 Game.SetStatus(Game.Sim.Message, 6f);

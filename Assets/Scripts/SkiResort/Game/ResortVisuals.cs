@@ -76,6 +76,7 @@ namespace AlpineResort.Game
         public Transform LeashTarget;
         public LineRenderer Leash;
         public LineRenderer SkiTrack;
+        public SkiTracks Tracks;
         public readonly List<Vector3> SkiTrackPoints = new List<Vector3>(180);
     }
 
@@ -1034,8 +1035,10 @@ namespace AlpineResort.Game
             visual.TowerFeet.Clear();
             visual.TowerHeights.Clear();
             Lift lift = visual.Lift;
-            float clearanceM = lift.Kind == LiftKind.Drag ? 4.8f : lift.Kind == LiftKind.Gondola ? 7.4f : 6.2f;
-            float baseClearance = clearanceM / AlpineTerrain.VerticalWorldToMeters;
+            // Carrier meshes and their seat drops are built in world units, so station
+            // clearance must stay in those units or the carrier origin passes under the
+            // terrain at the endpoints on profiles with a vertical scale.
+            float baseClearance = lift.Kind == LiftKind.Drag ? 4.8f : lift.Kind == LiftKind.Gondola ? 7.4f : 6.2f;
             visual.BaseNodeHeight = baseClearance;
             visual.TopNodeHeight = baseClearance;
 
@@ -1673,13 +1676,14 @@ namespace AlpineResort.Game
         // ---- Per-frame updates -----------------------------------------------
 
         public void SyncResort(ResortSim sim, bool rebuildForest,
-            System.Collections.Generic.IReadOnlyList<List<Vector3>> changedPaths = null)
+            System.Collections.Generic.IReadOnlyList<List<Vector3>> changedPaths = null,
+            System.Func<Run, List<Vector3>> pathResolver = null)
         {
             for (int i = 0; i < sim.Runs.Count; i++)
             {
                 Run run = sim.Runs[i];
                 if (!_runs.ContainsKey(run.Id))
-                    AddRun(run);
+                    AddRun(run, pathResolver != null ? pathResolver(run) : null);
                 UpdateRunAppearance(_runs[run.Id]);
             }
 
@@ -2114,7 +2118,8 @@ namespace AlpineResort.Game
                 Progress = (float)_random.NextDouble() * 0.8f,
                 Speed = Mathf.Lerp(24f, 38f, (float)chosen.Run.Difficulty) * (0.85f + (float)_random.NextDouble() * 0.3f),
                 Lane = (float)(_random.NextDouble() - 0.5) * chosen.Width * 0.55f,
-                Style = style
+                Style = style,
+                Tracks = agentObject.GetComponent<SkiTracks>()
             };
             agent.Transform.localScale = style == 1 ? new Vector3(0.82f, 0.82f, 0.82f)
                 : style == 4 ? new Vector3(1.12f, 1.08f, 1.12f) : Vector3.one;
@@ -2327,6 +2332,10 @@ namespace AlpineResort.Game
 
         private void AnimateAgent(SkierAgent agent, float delta, ResortSim sim)
         {
+            // The current piste can change surface while the agent is skiing it.
+            if (agent.Run != null && agent.Tracks != null && agent.Tracks.Surface != agent.Run.Run.Surface)
+                ConfigureAgentTracks(agent, agent.Run.Run.Surface);
+
             if (agent.State == 0)
             {
                 float pathLength = Mathf.Max(1f, agent.Run.Path != null ? agent.Run.Path.Count * 20f : 400f);
@@ -2397,10 +2406,17 @@ namespace AlpineResort.Game
                         agent.Progress = 0f;
                         return;
                     }
+                    ConfigureAgentTracks(agent, agent.Run.Run.Surface);
                 }
                 Vector3 point = SampleCable(agent.Lift, Mathf.Clamp01(agent.Progress), 0.9f) - Vector3.up * 3.1f;
                 agent.Transform.position = point;
             }
+        }
+
+        private static void ConfigureAgentTracks(SkierAgent agent, SnowSurface surface)
+        {
+            if (agent.Tracks != null)
+                agent.Tracks.Configure(surface);
         }
 
         private static void ApplyMovement(SkierAgent agent, Vector3 move)

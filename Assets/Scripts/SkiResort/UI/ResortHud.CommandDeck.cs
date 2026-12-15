@@ -57,6 +57,7 @@ namespace AlpineResort.UI
         private static readonly string[] DeckRailLabels = { "RESORT", "BUILD", "FINANCE", "MARKET", "LAB", "STYLE" };
 
         private bool _deckCompact;
+        private bool _deckWorkspaceCollapsed;
         private float _deckTopHeight;
         private float _deckContentTop;
         private Rect _deckRailRect;
@@ -68,6 +69,17 @@ namespace AlpineResort.UI
         private int _deckPendingGraphicsPreset = 1;
         private bool _deckWarningResumePaused;
         private bool _deckResearchNoticeOpen;
+
+        /// <summary>True while a modal owns input, so gameplay shortcuts stay off.</summary>
+        public bool ModalOpen
+        {
+            get
+            {
+                return _tutorialOpen || _deckPerformanceWarningOpen || _deckResearchNoticeOpen
+                    || (Game != null && Game.Sim != null
+                        && (Game.Sim.BoardMeetingPending || Game.Sim.SeasonReviewPending || Game.Sim.Bankruptcy));
+            }
+        }
         private string _deckResearchNoticeName = "";
         private bool _deckResearchNoticeResumePaused;
 
@@ -487,10 +499,18 @@ namespace AlpineResort.UI
             {
                 _deckRailRect = new Rect(0f, 0f, 0f, 0f);
                 _deckInsightRect = new Rect(0f, 0f, 0f, 0f);
-                _panel = new Rect(10f, _deckContentTop, Screen.width - 20f, Mathf.Max(160f, Screen.height - _deckContentTop - 10f));
+                float available = Mathf.Max(160f, Screen.height - _deckContentTop - 10f);
+                // A compact workspace covers the centre of a 1024x768 view, which would
+                // swallow every placement click. Hide it while a build tool is armed and
+                // keep the visible bounds and hit testing on the same zero rect.
+                _deckWorkspaceCollapsed = Game != null && Game.Tool != BuildTool.None;
+                _panel = _deckWorkspaceCollapsed
+                    ? new Rect(0f, 0f, 0f, 0f)
+                    : new Rect(10f, _deckContentTop, Screen.width - 20f, available);
             }
             else
             {
+                _deckWorkspaceCollapsed = false;
                 const float railWidth = 100f;
                 float railX = 14f;
                 _deckRailRect = new Rect(railX, _deckContentTop, railWidth, Mathf.Max(180f, Screen.height - _deckContentTop - 12f));
@@ -588,6 +608,22 @@ namespace AlpineResort.UI
                 return;
             }
 
+            // Modal overlays own the frame: draw them before the workspace so their
+            // buttons win the IMGUI event instead of the controls underneath.
+            if (Game.Sim.Bankruptcy || Game.Sim.SeasonReviewPending)
+            {
+                DrawDeckSeasonEnd();
+                DrawDeckTooltip();
+                return;
+            }
+
+            if (Game.Sim.BoardMeetingPending)
+            {
+                DrawBoardMeeting();
+                DrawDeckTooltip();
+                return;
+            }
+
             if (SkiMode)
             {
                 DrawDeckSkiOverlay();
@@ -599,22 +635,21 @@ namespace AlpineResort.UI
             DrawDeckTopBar();
             if (!_deckCompact)
                 DrawDeckRail();
-            DrawDeckWorkspace();
+            if (!_deckWorkspaceCollapsed)
+                DrawDeckWorkspace();
             if (_showMountainReadout && !_deckCompact && Screen.width >= 1280f)
                 DrawDeckInsight();
             if (_showCameraControls && !_deckCompact && Screen.width >= 520f)
                 DrawDeckCamera();
             DrawBuildBanner();
             DrawDeckToast();
-            DrawDeckSeasonEnd();
-            DrawBoardMeeting();
             DrawDeckTooltip();
         }
 
         public bool IsPointerOverUiAt(Vector2 screenPosition)
         {
             Vector2 mouse = new Vector2(screenPosition.x, Screen.height - screenPosition.y);
-            if (Game == null || Game.MenuOpen || _tutorialOpen || _deckPerformanceWarningOpen || _deckResearchNoticeOpen)
+            if (Game == null || Game.MenuOpen || ModalOpen)
                 return true;
             UpdateDeckLayout();
             return DeckPointOverUi(mouse);
@@ -622,7 +657,7 @@ namespace AlpineResort.UI
 
         private void UpdateDeckInteractionFlags()
         {
-            if (Game.MenuOpen || _tutorialOpen || _deckPerformanceWarningOpen || _deckResearchNoticeOpen)
+            if (Game.MenuOpen || ModalOpen)
             {
                 PointerOverUi = true;
                 IsTyping = false;

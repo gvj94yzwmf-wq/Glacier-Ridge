@@ -33,9 +33,43 @@ namespace AlpineResort.Game
     public static class SaveSlotStore
     {
         public const int SlotCount = 3;
-        public const int CurrentSchemaVersion = 3;
+        public const int CurrentSchemaVersion = 4;
         private const string Prefix = "GlacierRidge.SaveSlot.";
         public static string LastLoadError = "";
+
+        private sealed class SlotSummary
+        {
+            public string Json;
+            public ResortSlotData Data;
+            public string Error;
+        }
+
+        // The menu redraws many times per second; validation hashes the whole save, so
+        // reuse the last result until the stored JSON for that slot actually changes.
+        private static readonly SlotSummary[] Summaries = new SlotSummary[SlotCount];
+
+        /// <summary>Menu-only load that reuses a validated summary until the slot changes.</summary>
+        public static ResortSlotData LoadSummary(int slot, out string error)
+        {
+            error = "";
+            if (slot < 0 || slot >= SlotCount)
+            {
+                error = "That save slot does not exist.";
+                return null;
+            }
+            string json = PlayerPrefs.GetString(Prefix + slot, string.Empty);
+            SlotSummary cached = Summaries[slot];
+            if (cached != null && string.Equals(cached.Json, json, StringComparison.Ordinal))
+            {
+                LastLoadError = cached.Error;
+                error = cached.Error;
+                return cached.Data;
+            }
+            ResortSlotData data = Load(slot);
+            error = LastLoadError;
+            Summaries[slot] = new SlotSummary { Json = json, Data = data, Error = error };
+            return data;
+        }
 
         public static ResortSlotData Load(int slot)
         {
@@ -74,6 +108,20 @@ namespace AlpineResort.Game
                 return null;
             }
 
+            if (data.SchemaVersion == 3)
+            {
+                // Version 3 predates the checksum shape this build writes, so the old
+                // digest cannot be recomputed without the old model. Require a well-formed
+                // digest here and re-sign the migrated state; version 4 saves are verified
+                // above with the current shape.
+                if (string.IsNullOrEmpty(data.SimulationChecksum)
+                    || data.SimulationChecksum.Length != 64)
+                {
+                    LastLoadError = "This resort save failed its integrity check.";
+                    return null;
+                }
+            }
+
             if (!TryMigrate(data, slot))
             {
                 LastLoadError = "This resort save version cannot be migrated.";
@@ -91,6 +139,7 @@ namespace AlpineResort.Game
             data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
             PlayerPrefs.SetString(Prefix + data.Slot, JsonUtility.ToJson(data));
             PlayerPrefs.Save();
+            Summaries[data.Slot] = null;
         }
 
         private static bool TryMigrate(ResortSlotData data, int requestedSlot)
@@ -129,6 +178,31 @@ namespace AlpineResort.Game
                     data.SchemaVersion = 3;
                     continue;
                 }
+
+                if (data.SchemaVersion == 3)
+                {
+                    // Version 4 adds the staff research offer and per-run surface/groom data.
+                    // Older saves deserialise the missing enum as Powder and the day as zero,
+                    // so reclassify each run from its saved snow and re-sign the whole state.
+                    ResortSimState simulation = data.Simulation;
+                    if (simulation != null)
+                    {
+                        if (simulation.Runs != null)
+                        {
+                            for (int i = 0; i < simulation.Runs.Length; i++)
+                            {
+                                Run run = simulation.Runs[i];
+                                if (run == null)
+                                    continue;
+                                run.Surface = SnowSurfaceModel.Classify(run, simulation.Weather,
+                                    simulation.Temperature, simulation.Day);
+                            }
+                        }
+                        data.SimulationChecksum = ComputeSimulationChecksum(simulation);
+                    }
+                    data.SchemaVersion = 4;
+                    continue;
+                }
                 return false;
             }
 
@@ -150,6 +224,7 @@ namespace AlpineResort.Game
                 return;
             PlayerPrefs.DeleteKey(Prefix + slot);
             PlayerPrefs.Save();
+            Summaries[slot] = null;
         }
     }
 
@@ -366,7 +441,8 @@ namespace AlpineResort.Game
         {
             if (slot < 0 || slot >= SaveSlotStore.SlotCount || SlotTransitionInProgress)
                 return;
-            SaveSlotStore.Delete(slot);
+            // Keep the old payload until the replacement build succeeds and saves over it;
+            // a failed transition must not destroy a playable save.
             PlayerPrefs.SetInt(PendingMountainKey, (int)mountain);
             PlayerPrefs.Save();
             StartCoroutine(TransitionToSlot(slot, mountain, null, layout));
@@ -432,8 +508,12 @@ namespace AlpineResort.Game
                 {
                     Sim.RestoreState(savedData.Simulation);
                     // SyncResort adds the restored run visuals and performs the one
-                    // forest rebuild after the run corridors are known.
-                    Visuals.SyncResort(Sim, true);
+                    // forest rebuild after the run corridors are known. Full-mountain
+                    // runs keep the roster's OSM path instead of a generic S curve.
+                    Visuals.SyncResort(Sim, true, null,
+                        layout == ResortLayoutMode.FullMountain
+                            ? (System.Func<Run, List<Vector3>>)(run => MountainNetwork.SavedRunPath(mountain, run))
+                            : null);
                     for (int i = 0; i < Sim.SnowCannons.Count; i++)
                         Visuals.AddSnowCannon(Sim.SnowCannons[i]);
                 }
@@ -1256,6 +1336,8 @@ namespace AlpineResort.Game
             if (keyboard == null)
                 return;
             if (Hud != null && Hud.IsTyping)
+                return;
+            if (Hud != null && Hud.ModalOpen)
                 return;
             bool overUi = Hud != null && Hud.PointerOverUi;
 

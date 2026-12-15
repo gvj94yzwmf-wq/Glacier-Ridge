@@ -95,6 +95,17 @@ namespace AlpineResort.Sim
             }
         }
 
+        /// <summary>Days until the next monthly board meeting opens on the next day tick.</summary>
+        public int DaysUntilBoardMeeting
+        {
+            get
+            {
+                int month, dayOfMonth;
+                MathUtil.SeasonDate(CalendarDay, out month, out dayOfMonth);
+                return MathUtil.DaysInMonth(month) - dayOfMonth + 1;
+            }
+        }
+
         private int _nextRunId = 1;
         private int _nextLiftId = 1;
         private int _nextSnowCannonId = 1;
@@ -293,9 +304,8 @@ namespace AlpineResort.Sim
             {
                 int month, dayOfMonth;
                 MathUtil.SeasonDate(CalendarDay, out month, out dayOfMonth);
-                int[] monthDays = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
                 int ordinal = dayOfMonth;
-                for (int i = 1; i < month; i++) ordinal += monthDays[i - 1];
+                for (int i = 1; i < month; i++) ordinal += MathUtil.DaysInMonth(i);
                 return ordinal;
             }
         }
@@ -844,7 +854,8 @@ namespace AlpineResort.Sim
 
         public void PrepareBoardMeeting()
         {
-            if (BoardMeetingPending)
+            // Never open the board meeting behind the season review; StartNextSeason opens it.
+            if (BoardMeetingPending || SeasonReviewPending)
                 return;
             BoardMeetingMonth = Month;
             BoardMeetingPending = Staff > 0;
@@ -1016,9 +1027,15 @@ namespace AlpineResort.Sim
 
         // ---- Daily tick ------------------------------------------------------
 
+        /// <summary>True while the calendar must not advance: bankruptcy, season review or an open board meeting.</summary>
+        public bool CalendarPaused
+        {
+            get { return Bankruptcy || SeasonReviewPending || BoardMeetingPending; }
+        }
+
         public void Tick()
         {
-            if (Bankruptcy || SeasonReviewPending)
+            if (CalendarPaused)
                 return;
 
             // Off-season days still advance weather and the calendar, but the resort
@@ -1577,6 +1594,9 @@ namespace AlpineResort.Sim
             for (int i = 0; i < Runs.Count; i++)
                 Runs[i].VisitsYesterday = 0.0;
             Weather.StartNewWinter(CalendarDay);
+            // The season rolls over on December 1st, so the monthly board meeting waits
+            // until the season review closes. Open it now so neither modal hides the other.
+            PrepareBoardMeeting();
             Message = "Season " + (SeasonsCompleted + 1) + " has opened. New challenge: " + CurrentChallengeName + ".";
             return true;
         }

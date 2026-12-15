@@ -580,6 +580,10 @@ namespace AlpineResort.UI
             if (Game == null || Game.Sim == null)
                 return;
 
+            if (Game.MenuOpen && !_deckMenuWasOpen)
+                _deckMenuChooserScroll = Vector2.zero;
+            _deckMenuWasOpen = Game.MenuOpen;
+
             EnsureDeckStyles();
             UpdateDeckLayout();
             UpdateDeckInteractionFlags();
@@ -610,6 +614,9 @@ namespace AlpineResort.UI
 
             // Modal overlays own the frame: draw them before the workspace so their
             // buttons win the IMGUI event instead of the controls underneath.
+            // An open board meeting cannot coincide with the season review, but an
+            // older save may hold both. The review draws first; Continue closes only
+            // the review, so the pending board meeting opens next and is not lost.
             if (Game.Sim.Bankruptcy || Game.Sim.SeasonReviewPending)
             {
                 DrawDeckSeasonEnd();
@@ -870,12 +877,25 @@ namespace AlpineResort.UI
             string date = narrow
                 ? "D" + sim.DayOfYear.ToString("000") + "/365"
                 : sim.DateText + "   ·   DAY " + sim.DayOfYear.ToString("000") + "/365   ·   WEEK " + sim.WeekOfYear.ToString("00");
-            GUI.Label(new Rect(dateX, _calendarHud.y + 10f, Mathf.Max(70f, closeX - dateX - 8f), 18f), date, _deckTopMetric);
-
-            if (!narrow && Screen.width >= 1160f)
+            float dateRight = closeX - 8f;
+            bool showPhase = Screen.width >= 1160f;
+            float phaseWidth = 230f;
+            float phaseX = closeX - phaseWidth - 12f;
+            if (Screen.width >= 900f)
             {
-                float phaseWidth = 230f;
-                float phaseX = closeX - phaseWidth - 12f;
+                string boardText = sim.Staff <= 0 ? "NO STAFF"
+                    : sim.DaysUntilBoardMeeting <= 1 ? "TOMORROW" : "IN " + sim.DaysUntilBoardMeeting + " DAYS";
+                // Leave a gap to the phase strip (wide bar) or the END SEASON button.
+                float boardRight = (showPhase ? phaseX : closeX) - 10f;
+                Rect boardChip = new Rect(boardRight - 168f, _calendarHud.y + 7f, 168f, 22f);
+                GUI.Box(boardChip, GUIContent.none, _deckPill);
+                GUI.Label(boardChip, "BOARD ROOM  ·  " + boardText, _deckPhase);
+                dateRight = boardChip.x - 10f;
+            }
+            GUI.Label(new Rect(dateX, _calendarHud.y + 10f, Mathf.Max(70f, dateRight - dateX), 18f), date, _deckTopMetric);
+
+            if (showPhase)
+            {
                 int phase = (sim.Month == 12 || sim.Month <= 2) ? 0 : sim.Month <= 5 ? 1 : sim.Month <= 8 ? 2 : 3;
                 string[] phaseNames = { "WINTER", "SPRING", "SUMMER", "AUTUMN" };
                 for (int i = 0; i < 4; i++)

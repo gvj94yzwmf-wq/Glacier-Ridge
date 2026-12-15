@@ -75,7 +75,8 @@ namespace AlpineResort.UI
                 "Weather, crowds, lifts, snow, and money on one clock.");
             DrawDeckMenuFeature(rect.x, featureY + 124f, "03", "ONE MORE RUN",
                 "Drop in and ski the pistes you built.");
-            GUI.Label(new Rect(rect.x, rect.yMax - 2f, rect.width, 18f), "SEASON MANAGEMENT  /  PC", _deckTopMetric);
+            // Keep this caption clear of the footer control hint on short windows.
+            GUI.Label(new Rect(rect.x, rect.yMax - 22f, rect.width, 18f), "SEASON MANAGEMENT  /  PC", _deckTopMetric);
         }
 
         private void DrawDeckMenuFeature(float x, float y, string number, string title, string detail)
@@ -93,16 +94,18 @@ namespace AlpineResort.UI
 
         private void DrawDeckMenuChooser(Rect rect, MountainProfile selected)
         {
-            // One scroll container for the whole chooser, so a short window can still
-            // reach the save cards and their Continue / Replace buttons.
+            // Save cards shrink to fit before the chooser scrolls, so the layout row and
+            // save buttons stay visible at normal heights; very short windows still scroll.
             float width = Mathf.Max(200f, rect.width - 16f);
             float cardY = 53f;
             float saveY = cardY + 166f;
             float saveCardY = saveY + 23f;
-            const float slotCardHeight = 226f;
+            float slotCardHeight = Mathf.Clamp(rect.height - saveCardY - 8f, 168f, 226f);
             float contentHeight = saveCardY + slotCardHeight + 8f;
+            float maxScroll = Mathf.Max(0f, contentHeight - rect.height);
+            _deckMenuChooserScroll.y = Mathf.Clamp(_deckMenuChooserScroll.y, 0f, maxScroll);
             _deckMenuChooserScroll = GUI.BeginScrollView(rect, _deckMenuChooserScroll,
-                new Rect(0f, 0f, width, contentHeight), false, contentHeight > rect.height);
+                new Rect(0f, 0f, width, contentHeight), false, maxScroll > 0f);
 
             GUI.Label(new Rect(0f, 0f, width - 10f, 16f), "NEW RESORT  /  START HERE", _deckEyebrow);
             GUI.Label(new Rect(0f, 18f, width - 10f, 27f), "Choose your mountain", _h2);
@@ -171,7 +174,7 @@ namespace AlpineResort.UI
             GUI.color = Color.white;
 
             float contentY = card.y + 43f;
-            bool tight = card.height < 150f;
+            bool tight = card.height < 196f;
             if (data == null || data.Simulation == null)
             {
                 if (string.IsNullOrEmpty(loadError))
@@ -340,6 +343,7 @@ namespace AlpineResort.UI
 
         private Rect _boardMeetingRect;
         private Vector2 _deckMenuChooserScroll;
+        private bool _deckMenuWasOpen;
 
         /// <summary>The monthly C-class board room: three projects, one funded per meeting.</summary>
         private void DrawBoardMeeting()

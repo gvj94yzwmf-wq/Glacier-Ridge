@@ -100,7 +100,7 @@ namespace AlpineResort.Game
                 LastLoadError = "This save was created by a newer version of Glacier Ridge.";
                 return null;
             }
-            if (data.SchemaVersion == CurrentSchemaVersion && !ChecksumMatches(data, json))
+            if (data.SchemaVersion == CurrentSchemaVersion && !ChecksumMatches(json, data.SimulationChecksum))
             {
                 LastLoadError = "This resort save failed its integrity check.";
                 return null;
@@ -110,8 +110,8 @@ namespace AlpineResort.Game
             {
                 // Version 3 predates the checksum shape this build writes, so the old
                 // digest cannot be recomputed without the old model. Require a well-formed
-                // digest here and re-sign the migrated state; newer saves are verified
-                // above with the current shape.
+                // digest here; the next save re-signs the migrated state, and newer saves
+                // are verified above with the current shape.
                 if (string.IsNullOrEmpty(data.SimulationChecksum)
                     || data.SimulationChecksum.Length != 64)
                 {
@@ -144,79 +144,46 @@ namespace AlpineResort.Game
 
         private static bool TryMigrate(ResortSlotData data, int requestedSlot)
         {
-            // Version 0 is the existing unversioned PlayerPrefs format.
-            while (data.SchemaVersion < CurrentSchemaVersion)
-            {
-                if (data.SchemaVersion == 0)
-                {
-                    data.Slot = requestedSlot;
-                    if (string.IsNullOrEmpty(data.ResortName)) data.ResortName = "Glacier Ridge";
-                    if (data.Day <= 0) data.Day = Math.Max(1, data.Simulation.Day);
-                    if (data.SeasonsCompleted < 0) data.SeasonsCompleted = 0;
-                    if (data.HoursPlayed < 0.0) data.HoursPlayed = 0.0;
-                    if ((int)data.Mountain < 0 || (int)data.Mountain > (int)MountainProfile.WhistlerBlackcomb)
-                        data.Mountain = MountainProfile.Stratton;
-                    data.SchemaVersion = 1;
-                    continue;
-                }
-
-                if (data.SchemaVersion == 1)
-                {
-                    // Version 2 adds an integrity checksum over the canonical sim state.
-                    data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
-                    data.SchemaVersion = 2;
-                    continue;
-                }
-
-                if (data.SchemaVersion == 2)
-                {
-                    // Version 3 adds lift engineering, wear, service history and tower data.
-                    // The old checksum covers a smaller JSON shape, so re-sign the migrated
-                    // state once; RestoreState then fills the new lift detail from its legacy
-                    // condition value.
-                    data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
-                    data.SchemaVersion = 3;
-                    continue;
-                }
-
-                if (data.SchemaVersion == 4)
-                {
-                    // Version 5 digests the stored save text. Version 4 digests were
-                    // computed from doubles that JsonUtility can change on read-back, so
-                    // they cannot be verified; accept the save and re-sign it on the next
-                    // save.
-                    data.SchemaVersion = 5;
-                    continue;
-                }
-
-                if (data.SchemaVersion == 3)
-                {
-                    // Version 4 adds the staff research offer and per-run surface/groom data.
-                    // Older saves deserialise the missing enum as Powder and the day as zero,
-                    // so reclassify each run from its saved snow and re-sign the whole state.
-                    ResortSimState simulation = data.Simulation;
-                    if (simulation != null)
-                    {
-                        if (simulation.Runs != null)
-                        {
-                            for (int i = 0; i < simulation.Runs.Length; i++)
-                            {
-                                Run run = simulation.Runs[i];
-                                if (run == null)
-                                    continue;
-                                run.Surface = SnowSurfaceModel.Classify(run, simulation.Weather,
-                                    simulation.Temperature, simulation.Day);
-                            }
-                        }
-                        data.SimulationChecksum = ComputeSimulationChecksum(simulation);
-                    }
-                    data.SchemaVersion = 4;
-                    continue;
-                }
+            int version = data.SchemaVersion;
+            if (version < 0)
                 return false;
+
+            if (version == 0)
+            {
+                // Version 0 is the existing unversioned PlayerPrefs format.
+                data.Slot = requestedSlot;
+                if (string.IsNullOrEmpty(data.ResortName)) data.ResortName = "Glacier Ridge";
+                if (data.Day <= 0) data.Day = Math.Max(1, data.Simulation.Day);
+                if (data.SeasonsCompleted < 0) data.SeasonsCompleted = 0;
+                if (data.HoursPlayed < 0.0) data.HoursPlayed = 0.0;
+                if ((int)data.Mountain < 0 || (int)data.Mountain > (int)MountainProfile.WhistlerBlackcomb)
+                    data.Mountain = MountainProfile.Stratton;
             }
 
-            return data.SchemaVersion == CurrentSchemaVersion;
+            if (version <= 3)
+            {
+                // Version 4 adds the staff research offer and per-run surface/groom data.
+                // Older saves deserialise the missing enum as Powder and the day as zero,
+                // so reclassify each run from its saved snow.
+                ResortSimState simulation = data.Simulation;
+                if (simulation != null && simulation.Runs != null)
+                {
+                    for (int i = 0; i < simulation.Runs.Length; i++)
+                    {
+                        Run run = simulation.Runs[i];
+                        if (run == null)
+                            continue;
+                        run.Surface = SnowSurfaceModel.Classify(run, simulation.Weather,
+                            simulation.Temperature, simulation.Day);
+                    }
+                }
+            }
+
+            // Version 5 digests the stored save text instead of parsed doubles. Older
+            // checksums cannot be verified reliably, so accept them and re-sign on the
+            // next save.
+            data.SchemaVersion = CurrentSchemaVersion;
+            return true;
         }
 
         /// <summary>
@@ -224,13 +191,13 @@ namespace AlpineResort.Game
         /// by one bit when it reads it back, so a digest recomputed from parsed doubles
         /// would reject intact saves.
         /// </summary>
-        private static bool ChecksumMatches(ResortSlotData data, string json)
+        private static bool ChecksumMatches(string json, string storedChecksum)
         {
-            if (data == null || string.IsNullOrEmpty(data.SimulationChecksum))
+            if (string.IsNullOrEmpty(storedChecksum))
                 return false;
             string unsignedJson = WithoutChecksum(json);
             return unsignedJson != null
-                && string.Equals(data.SimulationChecksum, HashText(unsignedJson), StringComparison.Ordinal);
+                && string.Equals(storedChecksum, HashText(unsignedJson), StringComparison.Ordinal);
         }
 
         private static string WithoutChecksum(string json)
@@ -250,13 +217,6 @@ namespace AlpineResort.Game
         {
             using (SHA256 sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "");
-        }
-
-        private static string ComputeSimulationChecksum(ResortSimState simulation)
-        {
-            if (simulation == null)
-                return string.Empty;
-            return HashText(JsonUtility.ToJson(simulation));
         }
 
         public static void Delete(int slot)
@@ -445,12 +405,11 @@ namespace AlpineResort.Game
             if (skiing)
                 return;
 
-            if (!Paused && !Sim.Bankruptcy && !Sim.SeasonReviewPending)
+            if (!Paused && !Sim.CalendarPaused)
             {
                 DayProgress += Time.unscaledDeltaTime * Speed / Mathf.Max(1f, DaySeconds);
                 int catchUpDays = 0;
-                while (DayProgress >= 1f && catchUpDays < MaxCatchUpDaysPerFrame
-                    && !Sim.Bankruptcy && !Sim.SeasonReviewPending)
+                while (DayProgress >= 1f && catchUpDays < MaxCatchUpDaysPerFrame && !Sim.CalendarPaused)
                 {
                     DayProgress -= 1f;
                     AdvanceDay(resetDayProgress: false);
@@ -1327,6 +1286,8 @@ namespace AlpineResort.Game
 
         private void AdvanceDay(bool resetDayProgress)
         {
+            if (Sim == null || Sim.CalendarPaused)
+                return;
             if (resetDayProgress)
                 DayProgress = 0f;
             bool wasSeasonClosed = Sim.SeasonComplete;

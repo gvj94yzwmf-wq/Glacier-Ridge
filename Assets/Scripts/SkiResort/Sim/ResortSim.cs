@@ -7,7 +7,6 @@ namespace AlpineResort.Sim
     /// Pure-logic resort tycoon simulation. The Unity layer only supplies terrain geometry
     /// and renders whatever this object says is true.
     /// </summary>
-    // DUMMY EDIT 3 - safe to remove. Verifies the SSH push path reaches GitHub.
     public sealed class ResortSim
     {
         public const double SeasonCloseSnowpackCm = 25.0;
@@ -96,6 +95,17 @@ namespace AlpineResort.Sim
             }
         }
 
+        /// <summary>Days until the next monthly board meeting opens on the next day tick.</summary>
+        public int DaysUntilBoardMeeting
+        {
+            get
+            {
+                int month, dayOfMonth;
+                MathUtil.SeasonDate(CalendarDay, out month, out dayOfMonth);
+                return MathUtil.DaysInMonth(month) - dayOfMonth + 1;
+            }
+        }
+
         private int _nextRunId = 1;
         private int _nextLiftId = 1;
         private int _nextSnowCannonId = 1;
@@ -142,6 +152,7 @@ namespace AlpineResort.Sim
                 LoanMessage = Loans.Message, Stocks = Market.Stocks.ToArray(), Holdings = Market.Holdings.ToArray(),
                 MarketNews = Market.LastNews, UnlockedTech = Tech.CaptureUnlocked(),
                 ResearchingId = Tech.ResearchingId, ResearchDays = Tech.DaysRemaining, TechMessage = Tech.Message,
+                StaffResearchOfferUsed = Tech.StaffResearchOfferUsed,
                 Weather = CurrentWeather, Temperature = Temperature, RelativeHumidity = Weather.RelativeHumidity,
                 WindSpeedKph = Weather.WindSpeedKph, FreshSnowCm = Weather.FreshSnowCm,
                 Forecast = Weather.Forecast, WeatherRandom = Weather.CaptureRngState(), Random = Rng.CaptureState(),
@@ -197,7 +208,7 @@ namespace AlpineResort.Sim
             Market.Stocks.Clear(); if (state.Stocks != null) Market.Stocks.AddRange(state.Stocks);
             Market.Holdings.Clear(); if (state.Holdings != null) Market.Holdings.AddRange(state.Holdings);
             Market.LastNews = state.MarketNews ?? string.Empty;
-            Tech.RestoreState(state.UnlockedTech, state.ResearchingId, state.ResearchDays, state.TechMessage);
+            Tech.RestoreState(state.UnlockedTech, state.ResearchingId, state.ResearchDays, state.TechMessage, state.StaffResearchOfferUsed);
             Weather.Restore(state.Weather, state.Temperature, state.RelativeHumidity, state.WindSpeedKph,
                 state.FreshSnowCm, state.Forecast, state.WeatherRandom);
             Rng.RestoreState(state.Random);
@@ -293,9 +304,8 @@ namespace AlpineResort.Sim
             {
                 int month, dayOfMonth;
                 MathUtil.SeasonDate(CalendarDay, out month, out dayOfMonth);
-                int[] monthDays = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
                 int ordinal = dayOfMonth;
-                for (int i = 1; i < month; i++) ordinal += monthDays[i - 1];
+                for (int i = 1; i < month; i++) ordinal += MathUtil.DaysInMonth(i);
                 return ordinal;
             }
         }
@@ -529,6 +539,59 @@ namespace AlpineResort.Sim
             return true;
         }
 
+        /// <summary>
+        /// Creates a lift that already existed on the mountain before the season began.
+        /// Unlike TryBuildLift this skips research and cash checks, so a full real-world
+        /// lift network can be seeded without granting the player those unlocks.
+        /// </summary>
+        public Lift SeedLift(LiftKind kind, string name, float baseX, float baseZ, float topX, float topZ,
+            double lengthM, double verticalM)
+        {
+            Lift lift = new Lift
+            {
+                Id = _nextLiftId++,
+                Name = name,
+                Kind = kind,
+                BaseX = baseX,
+                BaseZ = baseZ,
+                TopX = topX,
+                TopZ = topZ,
+                LengthM = lengthM,
+                VerticalM = verticalM,
+                IsOpen = true
+            };
+            LiftEngineering.Initialize(lift, Day);
+            Lifts.Add(lift);
+            return lift;
+        }
+
+        /// <summary>Creates a named piste already cut into the mountain before day one.</summary>
+        public Run SeedRun(string name, float topX, float topZ, float bottomX, float bottomZ,
+            double lengthM, double verticalM, double steepDeg, double averagePitchPercent,
+            double steepest30mPitchPercent)
+        {
+            Run run = new Run
+            {
+                Id = _nextRunId++,
+                Name = name,
+                TopX = topX,
+                TopZ = topZ,
+                BottomX = bottomX,
+                BottomZ = bottomZ,
+                LengthM = lengthM,
+                VerticalM = verticalM,
+                SteepnessDeg = steepDeg,
+                AveragePitchPercent = averagePitchPercent,
+                Steepest30mPitchPercent = steepest30mPitchPercent,
+                SnowQuality = 94.0,
+                SnowDepthCm = 115.0,
+                Surface = SnowSurface.Powder,
+                LastGroomedDay = -1
+            };
+            Runs.Add(run);
+            return run;
+        }
+
         public bool TryBuildLift(LiftKind kind, float baseX, float baseZ, float topX, float topZ,
             double lengthM, double verticalM, bool free, out Lift lift, out string error)
         {
@@ -615,23 +678,32 @@ namespace AlpineResort.Sim
         public bool TryBuildSnowCannon(float x, float z, SnowGunType type, bool free, out SnowCannon cannon, out string error)
         {
             cannon = null;
-            SnowGunSpec spec = SnowGunSpec.Get(type);
             if (!CanPlaceSnowCannon(x, z, type, free, out error))
                 return false;
+            cannon = AddSnowCannon(x, z, type, free);
+            return true;
+        }
+
+        private SnowCannon AddSnowCannon(float x, float z, SnowGunType type, bool free)
+        {
+            SnowGunSpec spec = SnowGunSpec.Get(type);
             if (!free)
                 Cash -= spec.BuildCost;
             // Show a small fresh fan immediately; the next overnight grooming pass
             // moves it to the connected run and flattens it into the piste.
-            cannon = new SnowCannon
+            SnowCannon cannon = new SnowCannon
             {
                 Id = _nextSnowCannonId++, X = x, Z = z, Type = type,
                 CoverageRangeM = spec.CoverageRangeM, SnowStockCm = spec.MaxSnowStockCm * 0.12
             };
             SnowCannons.Add(cannon);
-            if (!free) SeasonCannonsBuilt++;
-            if (!free) SeasonInvestment += spec.BuildCost;
+            if (!free)
+            {
+                SeasonCannonsBuilt++;
+                SeasonInvestment += spec.BuildCost;
+            }
             Message = "Installed " + spec.Name.ToLowerInvariant() + " " + cannon.Id + ".";
-            return true;
+            return cannon;
         }
 
         public bool CanPlaceSnowCannon(float x, float z, bool free, out string error)
@@ -650,16 +722,34 @@ namespace AlpineResort.Sim
                     : "Research Snow Cannons first in the Research tab.";
                 return false;
             }
-            if (FindNearestRun(new SnowCannon { X = x, Z = z, Type = type, CoverageRangeM = spec.CoverageRangeM }, null) == null)
-            {
-                error = "Place the " + spec.Name.ToLowerInvariant() + " within " + Math.Round(spec.CoverageRangeM) + " m of an open trail.";
+            if (!CanPlaceSnowCannonAt(x, z, spec, out error))
                 return false;
-            }
             if (!free && Cash < spec.BuildCost)
             {
                 error = "Need " + LoanBook.FormatMoney(spec.BuildCost) + " for a " + spec.Name.ToLowerInvariant() + ".";
                 return false;
             }
+            return true;
+        }
+
+        private bool CanPlaceSnowCannonAt(float x, float z, SnowGunSpec spec, out string error)
+        {
+            error = null;
+            if (FindNearestRun(new SnowCannon { X = x, Z = z, CoverageRangeM = spec.CoverageRangeM }, null) == null)
+            {
+                error = "Place the " + spec.Name.ToLowerInvariant() + " within " + Math.Round(spec.CoverageRangeM) + " m of an open trail.";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>The board funds this machine directly; AcceptBoardUpgrade unlocks Snowmaking after it is placed.</summary>
+        private bool TryInstallBoardSnowCannon(float x, float z, SnowGunType type, out SnowCannon cannon, out string error)
+        {
+            cannon = null;
+            if (!CanPlaceSnowCannonAt(x, z, SnowGunSpec.Get(type), out error))
+                return false;
+            cannon = AddSnowCannon(x, z, type, true);
             return true;
         }
 
@@ -673,6 +763,7 @@ namespace AlpineResort.Sim
                 Cash += Lifts[i].ScrapValue;
                 Message = "Scrapped " + Lifts[i].Name + " for " + LoanBook.FormatMoney(Lifts[i].ScrapValue) + ".";
                 Lifts.RemoveAt(i);
+                UpdateServedRuns();
                 return true;
             }
             error = "Lift not found.";
@@ -689,6 +780,7 @@ namespace AlpineResort.Sim
                 Cash += Runs[i].BuildValue * 0.15;
                 Message = "Closed " + Runs[i].Name + ".";
                 Runs.RemoveAt(i);
+                UpdateServedRuns();
                 return true;
             }
             error = "Run not found.";
@@ -742,6 +834,8 @@ namespace AlpineResort.Sim
                 Cash -= cost;
                 run.SnowQuality = Math.Min(100.0, run.SnowQuality + 26.0);
                 run.SnowQuality = Math.Max(run.SnowQuality, 78.0);
+                run.LastGroomedDay = Day;
+                run.Surface = SnowSurfaceModel.Classify(run, Weather.Current, Weather.Temperature, Day);
                 Message = "Groomed " + run.Name + " tonight.";
                 return true;
             }
@@ -789,12 +883,22 @@ namespace AlpineResort.Sim
 
         public void PrepareBoardMeeting()
         {
-            if (BoardMeetingPending)
+            // Never open the board meeting behind the season review; StartNextSeason opens it.
+            if (BoardMeetingPending || SeasonReviewPending)
                 return;
             BoardMeetingMonth = Month;
             BoardMeetingPending = Staff > 0;
             if (BoardMeetingPending)
-                Message = "Board room meeting opened. " + Staff + " C-class staff members are presenting four proposals.";
+                Message = "Board room meeting opened. " + Staff + " C-class staff members are presenting three proposals.";
+        }
+
+        public void DeclineBoardMeeting()
+        {
+            if (!BoardMeetingPending)
+                return;
+            BoardMeetingPending = false;
+            BoardMeetingMonth = 0;
+            Message = "Board proposals declined until next month.";
         }
 
         public bool AcceptBoardUpgrade(string projectId)
@@ -819,21 +923,32 @@ namespace AlpineResort.Sim
                         Message = "Board approved: C-class staff opened " + run.Name + ", a new groomed piste.";
                     break;
                 case "snow_cannons":
-                    accepted = TryBuildSnowCannon(-25f, 55f, SnowGunType.FanGun, true,
-                        out SnowCannon cannon, out error);
-                    if (!accepted)
-                        accepted = TryBuildSnowCannon(-25f, 55f, SnowGunType.Lance, true,
-                            out cannon, out error);
-                    if (accepted)
-                        Message = "Board approved: C-class staff installed a new snowmaking machine.";
-                    break;
-                case "facility":
-                    accepted = TryBuildFacility(FacilityKind.Rental, out error);
-                    if (!accepted)
-                        accepted = TryBuildFacility(FacilityKind.Restaurant, out error);
-                    if (accepted)
-                        Message = "Board approved: C-class staff built a new guest facility.";
-                    break;
+                    {
+                        accepted = TryInstallBoardSnowCannon(-25f, 55f, SnowGunType.FanGun,
+                            out SnowCannon cannon, out error);
+                        // Some layouts have no open run near the fixed board spot; use the middle
+                        // of an open run instead so every mountain can host the funded machine.
+                        for (int i = 0; i < Runs.Count && !accepted; i++)
+                        {
+                            Run openRun = Runs[i];
+                            if (!openRun.IsOpen)
+                                continue;
+                            float cannonX = (float)((openRun.TopX + openRun.BottomX) * 0.5);
+                            float cannonZ = (float)((openRun.TopZ + openRun.BottomZ) * 0.5);
+                            accepted = TryInstallBoardSnowCannon(cannonX, cannonZ, SnowGunType.FanGun,
+                                out cannon, out error);
+                        }
+                        if (accepted)
+                        {
+                            bool snowmakingWasOpen = Tech.SnowmakingUnlocked;
+                            if (!snowmakingWasOpen)
+                                Tech.Unlock("snowmaking");
+                            Message = snowmakingWasOpen
+                                ? "Board approved: C-class staff installed a new snowmaking machine."
+                                : "Board approved: C-class staff opened snowmaking and installed a new fan gun.";
+                        }
+                        break;
+                    }
                 default:
                     return false;
             }
@@ -878,6 +993,16 @@ namespace AlpineResort.Sim
             Cash -= node.Cost;
             Tech.Begin(node, out error);
             Message = "Research started: " + node.Name + " (" + node.Days + " days).";
+            return true;
+        }
+
+        /// <summary>The C-class staff perk: one researchable node shipped immediately for no cash or time.</summary>
+        public bool TryUseStaffResearchOffer(string nodeId, out string error)
+        {
+            TechNode node = Tech.Find(nodeId);
+            if (!Tech.ImplementWithStaffOffer(node, out error))
+                return false;
+            Message = "C-class staff implemented " + node.Name + ". No cash or research days spent.";
             return true;
         }
 
@@ -949,9 +1074,15 @@ namespace AlpineResort.Sim
 
         // ---- Daily tick ------------------------------------------------------
 
+        /// <summary>True while the calendar must not advance: bankruptcy, season review or an open board meeting.</summary>
+        public bool CalendarPaused
+        {
+            get { return Bankruptcy || SeasonReviewPending || BoardMeetingPending; }
+        }
+
         public void Tick()
         {
-            if (Bankruptcy || SeasonReviewPending || BoardMeetingPending)
+            if (CalendarPaused)
                 return;
 
             // Off-season days still advance weather and the calendar, but the resort
@@ -1110,6 +1241,7 @@ namespace AlpineResort.Sim
             double visitorSpendFactor = 0.42 * (0.96 + beginnerService * 0.08) + 0.33 * (1.02 + familyService * 0.12) + 0.25 * (0.98 + expertService * 0.16);
             double ancillary = guests * ancillaryPerGuest * visitorSpendFactor + eventRevenue;
 
+
             double staffCost = offSeasonDay ? 0.0 : Staff * StaffDailyWage;
             double liftCost = 0.0;
             double sumLiftEnergyCost = 0.0;
@@ -1263,6 +1395,7 @@ namespace AlpineResort.Sim
             report.Headline = BuildHeadline(report);
             if (!string.IsNullOrEmpty(eventName))
                 report.Headline = eventName + " · " + report.Headline;
+            UpdateRunSurfaces();
             Last = report;
             History.Add(report);
             if (History.Count > 200)
@@ -1508,6 +1641,9 @@ namespace AlpineResort.Sim
             for (int i = 0; i < Runs.Count; i++)
                 Runs[i].VisitsYesterday = 0.0;
             Weather.StartNewWinter(CalendarDay);
+            // The season rolls over on December 1st, so the monthly board meeting waits
+            // until the season review closes. Open it now so neither modal hides the other.
+            PrepareBoardMeeting();
             Message = "Season " + (SeasonsCompleted + 1) + " has opened. New challenge: " + CurrentChallengeName + ".";
             return true;
         }
@@ -1614,8 +1750,18 @@ namespace AlpineResort.Sim
                 slots--;
                 run.SnowQuality = MathUtil.Clamp(run.SnowQuality + 22.0 + BoardGroomingLevel * 3.0, 0.0, 100.0);
                 run.SnowQuality = Math.Min(run.SnowQuality, 97.0);
+                run.LastGroomedDay = Day;
             }
             // The cost is charged once, together with the rest of the day's operating costs.
+        }
+
+        private void UpdateRunSurfaces()
+        {
+            for (int i = 0; i < Runs.Count; i++)
+            {
+                Run run = Runs[i];
+                run.Surface = SnowSurfaceModel.Classify(run, Weather.Current, Weather.Temperature, Day);
+            }
         }
 
         private double Snowmaking()

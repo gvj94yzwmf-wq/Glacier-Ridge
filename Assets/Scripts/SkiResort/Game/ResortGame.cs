@@ -21,6 +21,7 @@ namespace AlpineResort.Game
         public int Slot;
         public string ResortName;
         public MountainProfile Mountain;
+        public ResortLayoutMode Layout;
         public double HoursPlayed;
         public int SeasonsCompleted;
         public int Day;
@@ -32,9 +33,43 @@ namespace AlpineResort.Game
     public static class SaveSlotStore
     {
         public const int SlotCount = 3;
-        public const int CurrentSchemaVersion = 3;
+        public const int CurrentSchemaVersion = 5;
         private const string Prefix = "GlacierRidge.SaveSlot.";
         public static string LastLoadError = "";
+
+        private sealed class SlotSummary
+        {
+            public string Json;
+            public ResortSlotData Data;
+            public string Error;
+        }
+
+        // The menu redraws many times per second; validation hashes the whole save, so
+        // reuse the last result until the stored JSON for that slot actually changes.
+        private static readonly SlotSummary[] Summaries = new SlotSummary[SlotCount];
+
+        /// <summary>Menu-only load that reuses a validated summary until the slot changes.</summary>
+        public static ResortSlotData LoadSummary(int slot, out string error)
+        {
+            error = "";
+            if (slot < 0 || slot >= SlotCount)
+            {
+                error = "That save slot does not exist.";
+                return null;
+            }
+            string json = PlayerPrefs.GetString(Prefix + slot, string.Empty);
+            SlotSummary cached = Summaries[slot];
+            if (cached != null && string.Equals(cached.Json, json, StringComparison.Ordinal))
+            {
+                LastLoadError = cached.Error;
+                error = cached.Error;
+                return cached.Data;
+            }
+            ResortSlotData data = Load(slot);
+            error = LastLoadError;
+            Summaries[slot] = new SlotSummary { Json = json, Data = data, Error = error };
+            return data;
+        }
 
         public static ResortSlotData Load(int slot)
         {
@@ -65,12 +100,24 @@ namespace AlpineResort.Game
                 LastLoadError = "This save was created by a newer version of Glacier Ridge.";
                 return null;
             }
-            if (data.SchemaVersion == CurrentSchemaVersion
-                && (string.IsNullOrEmpty(data.SimulationChecksum)
-                    || !string.Equals(data.SimulationChecksum, ComputeSimulationChecksum(data.Simulation), StringComparison.Ordinal)))
+            if (data.SchemaVersion == CurrentSchemaVersion && !ChecksumMatches(json, data.SimulationChecksum))
             {
                 LastLoadError = "This resort save failed its integrity check.";
                 return null;
+            }
+
+            if (data.SchemaVersion == 3)
+            {
+                // Version 3 predates the checksum shape this build writes, so the old
+                // digest cannot be recomputed without the old model. Require a well-formed
+                // digest here; the next save re-signs the migrated state, and newer saves
+                // are verified above with the current shape.
+                if (string.IsNullOrEmpty(data.SimulationChecksum)
+                    || data.SimulationChecksum.Length != 64)
+                {
+                    LastLoadError = "This resort save failed its integrity check.";
+                    return null;
+                }
             }
 
             if (!TryMigrate(data, slot))
@@ -87,60 +134,89 @@ namespace AlpineResort.Game
                 return;
             data.SchemaVersion = CurrentSchemaVersion;
             data.SavedAt = DateTime.Now.ToString("MMM d, yyyy  h:mm tt");
-            data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
+            data.SimulationChecksum = string.Empty;
+            string unsignedJson = JsonUtility.ToJson(data);
+            data.SimulationChecksum = HashText(unsignedJson);
             PlayerPrefs.SetString(Prefix + data.Slot, JsonUtility.ToJson(data));
             PlayerPrefs.Save();
+            Summaries[data.Slot] = null;
         }
 
         private static bool TryMigrate(ResortSlotData data, int requestedSlot)
         {
-            // Version 0 is the existing unversioned PlayerPrefs format.
-            while (data.SchemaVersion < CurrentSchemaVersion)
-            {
-                if (data.SchemaVersion == 0)
-                {
-                    data.Slot = requestedSlot;
-                    if (string.IsNullOrEmpty(data.ResortName)) data.ResortName = "Glacier Ridge";
-                    if (data.Day <= 0) data.Day = Math.Max(1, data.Simulation.Day);
-                    if (data.SeasonsCompleted < 0) data.SeasonsCompleted = 0;
-                    if (data.HoursPlayed < 0.0) data.HoursPlayed = 0.0;
-                    if ((int)data.Mountain < 0 || (int)data.Mountain > (int)MountainProfile.DenverFrontRange)
-                        data.Mountain = MountainProfile.Stratton;
-                    data.SchemaVersion = 1;
-                    continue;
-                }
-
-                if (data.SchemaVersion == 1)
-                {
-                    // Version 2 adds an integrity checksum over the canonical sim state.
-                    data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
-                    data.SchemaVersion = 2;
-                    continue;
-                }
-
-                if (data.SchemaVersion == 2)
-                {
-                    // Version 3 adds lift engineering, wear, service history and tower data.
-                    // The old checksum covers a smaller JSON shape, so re-sign the migrated
-                    // state once; RestoreState then fills the new lift detail from its legacy
-                    // condition value.
-                    data.SimulationChecksum = ComputeSimulationChecksum(data.Simulation);
-                    data.SchemaVersion = 3;
-                    continue;
-                }
+            int version = data.SchemaVersion;
+            if (version < 0)
                 return false;
+
+            if (version == 0)
+            {
+                // Version 0 is the existing unversioned PlayerPrefs format.
+                data.Slot = requestedSlot;
+                if (string.IsNullOrEmpty(data.ResortName)) data.ResortName = "Glacier Ridge";
+                if (data.Day <= 0) data.Day = Math.Max(1, data.Simulation.Day);
+                if (data.SeasonsCompleted < 0) data.SeasonsCompleted = 0;
+                if (data.HoursPlayed < 0.0) data.HoursPlayed = 0.0;
+                if ((int)data.Mountain < 0 || (int)data.Mountain > (int)MountainProfile.WhistlerBlackcomb)
+                    data.Mountain = MountainProfile.Stratton;
             }
 
-            return data.SchemaVersion == CurrentSchemaVersion;
+            if (version <= 3)
+            {
+                // Version 4 adds the staff research offer and per-run surface/groom data.
+                // Older saves deserialise the missing enum as Powder and the day as zero,
+                // so reclassify each run from its saved snow.
+                ResortSimState simulation = data.Simulation;
+                if (simulation != null && simulation.Runs != null)
+                {
+                    for (int i = 0; i < simulation.Runs.Length; i++)
+                    {
+                        Run run = simulation.Runs[i];
+                        if (run == null)
+                            continue;
+                        run.Surface = SnowSurfaceModel.Classify(run, simulation.Weather,
+                            simulation.Temperature, simulation.Day);
+                    }
+                }
+            }
+
+            // Version 5 digests the stored save text instead of parsed doubles. Older
+            // checksums cannot be verified reliably, so accept them and re-sign on the
+            // next save.
+            data.SchemaVersion = CurrentSchemaVersion;
+            return true;
         }
 
-        private static string ComputeSimulationChecksum(ResortSimState simulation)
+        /// <summary>
+        /// Checks the digest against the stored JSON text. JsonUtility can change a double
+        /// by one bit when it reads it back, so a digest recomputed from parsed doubles
+        /// would reject intact saves.
+        /// </summary>
+        private static bool ChecksumMatches(string json, string storedChecksum)
         {
-            if (simulation == null)
-                return string.Empty;
-            string json = JsonUtility.ToJson(simulation);
+            if (string.IsNullOrEmpty(storedChecksum))
+                return false;
+            string unsignedJson = WithoutChecksum(json);
+            return unsignedJson != null
+                && string.Equals(storedChecksum, HashText(unsignedJson), StringComparison.Ordinal);
+        }
+
+        private static string WithoutChecksum(string json)
+        {
+            const string key = "\"SimulationChecksum\":\"";
+            int start = json.IndexOf(key, StringComparison.Ordinal);
+            if (start < 0)
+                return null;
+            int valueStart = start + key.Length;
+            int end = json.IndexOf('"', valueStart);
+            if (end < 0)
+                return null;
+            return json.Substring(0, valueStart) + json.Substring(end);
+        }
+
+        private static string HashText(string text)
+        {
             using (SHA256 sha = SHA256.Create())
-                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(json))).Replace("-", "");
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "");
         }
 
         public static void Delete(int slot)
@@ -149,6 +225,7 @@ namespace AlpineResort.Game
                 return;
             PlayerPrefs.DeleteKey(Prefix + slot);
             PlayerPrefs.Save();
+            Summaries[slot] = null;
         }
     }
 
@@ -174,8 +251,7 @@ namespace AlpineResort.Game
         public AlpineTerrain Terrain;
         public OrbitCamera Orbit;
         public SkiPlayer Skier;
-        public IResortHud Hud;
-        public bool UsesLegacyHud { get; private set; }
+        public ResortHud Hud;
         public Camera GameCamera;
 
         public float DaySeconds = 16f;
@@ -206,13 +282,15 @@ namespace AlpineResort.Game
         public string PendingAdvisory = "";
         public bool MenuOpen = true;
         public int CurrentSlot = -1;
+        public ResortLayoutMode Layout = ResortLayoutMode.Starter;
         public bool SlotTransitionInProgress;
         public string SlotTransitionMessage = "";
         public int GraphicsPreset { get; private set; }
         public float SnowParticleScale { get; private set; } = 1f;
         public bool CinematicLookEnabled { get; private set; } = true;
-        public bool SnowCoverageOverlay { get; private set; }
-        public bool ResortNetworkOverlay { get; private set; }
+        public MapOverlay ActiveOverlay { get; private set; }
+        public bool SnowCoverageOverlay { get { return ActiveOverlay == MapOverlay.Snowmaking; } }
+        public bool ResortNetworkOverlay { get { return ActiveOverlay == MapOverlay.Network; } }
 
         private LineRenderer _previewLine;
         private GameObject _firstMarker;
@@ -270,7 +348,11 @@ namespace AlpineResort.Game
             CinematicLookEnabled = PlayerPrefs.GetInt(CinematicLookKey, 1) != 0;
             AlpineTerrain.ActiveProfile = (MountainProfile)PlayerPrefs.GetInt(PendingMountainKey, (int)MountainProfile.Stratton);
             Sim = new ResortSim(1);
+            DisableLegacyCamera();
             BuildWorld();
+            // The menu shows an unscattered terrain unless we plant its forest here.
+            // Slot loads scatter once more after the real run corridors are seeded.
+            Terrain.ScatterTrees(null);
             MenuOpen = true;
             Paused = true;
             if (Orbit != null)
@@ -280,10 +362,40 @@ namespace AlpineResort.Game
                 SetStatus("WASD pan · Shift fast pan · mouse wheel or +/- zoom · right mouse orbit", 8f);
         }
 
+        private void Start()
+        {
+            // The sample scene still carries the pre-overhaul AlpineTycoon camera.
+            // It writes the main camera every frame, so it must stay off or it fights
+            // OrbitCamera as soon as the resort view starts.
+            DisableLegacyCamera();
+            if (Orbit != null)
+                Orbit.Snap();
+        }
+
+        private void DisableLegacyCamera()
+        {
+            AlpineTycoon legacy = FindAnyObjectByType<AlpineTycoon>();
+            if (legacy != null)
+                legacy.enabled = false;
+        }
+
         private void Update()
         {
             if (Sim == null)
                 return;
+            if (Hud != null && Hud.TutorialOpen)
+            {
+                // IMGUI owns the tutorial buttons, but OrbitCamera updates itself.
+                // Freeze it alongside the simulation so the camera cannot drift
+                // behind the modal tutorial panel.
+                if (Orbit != null)
+                {
+                    Orbit.InputEnabled = false;
+                    Orbit.PointerInputEnabled = false;
+                    Orbit.PanEnabled = false;
+                }
+                return;
+            }
 
             ReadGlobalInput();
             _visualClockSeconds += Time.unscaledDeltaTime;
@@ -312,12 +424,11 @@ namespace AlpineResort.Game
             if (skiing)
                 return;
 
-            if (!Paused && !Sim.Bankruptcy && !Sim.SeasonReviewPending)
+            if (!Paused && !Sim.CalendarPaused)
             {
                 DayProgress += Time.unscaledDeltaTime * Speed / Mathf.Max(1f, DaySeconds);
                 int catchUpDays = 0;
-                while (DayProgress >= 1f && catchUpDays < MaxCatchUpDaysPerFrame
-                    && !Sim.Bankruptcy && !Sim.SeasonReviewPending)
+                while (DayProgress >= 1f && catchUpDays < MaxCatchUpDaysPerFrame && !Sim.CalendarPaused)
                 {
                     DayProgress -= 1f;
                     AdvanceDay(resetDayProgress: false);
@@ -342,12 +453,18 @@ namespace AlpineResort.Game
 
         public void BeginNewSlot(int slot, MountainProfile mountain)
         {
+            BeginNewSlot(slot, mountain, ResortLayoutMode.Starter);
+        }
+
+        public void BeginNewSlot(int slot, MountainProfile mountain, ResortLayoutMode layout)
+        {
             if (slot < 0 || slot >= SaveSlotStore.SlotCount || SlotTransitionInProgress)
                 return;
-            SaveSlotStore.Delete(slot);
+            // Keep the old payload until the replacement build succeeds and saves over it;
+            // a failed transition must not destroy a playable save.
             PlayerPrefs.SetInt(PendingMountainKey, (int)mountain);
             PlayerPrefs.Save();
-            StartCoroutine(TransitionToSlot(slot, mountain, null));
+            StartCoroutine(TransitionToSlot(slot, mountain, null, layout));
         }
 
         public void ContinueSlot(int slot)
@@ -355,10 +472,11 @@ namespace AlpineResort.Game
             ResortSlotData data = SaveSlotStore.Load(slot);
             if (data == null || data.Simulation == null || SlotTransitionInProgress)
                 return;
-            StartCoroutine(TransitionToSlot(slot, data.Mountain, data));
+            StartCoroutine(TransitionToSlot(slot, data.Mountain, data, data.Layout));
         }
 
-        private IEnumerator TransitionToSlot(int slot, MountainProfile mountain, ResortSlotData savedData)
+        private IEnumerator TransitionToSlot(int slot, MountainProfile mountain, ResortSlotData savedData,
+            ResortLayoutMode layout)
         {
             SlotTransitionInProgress = true;
             SlotTransitionMessage = savedData == null ? "BUILDING YOUR MOUNTAIN..." : "RESTORING YOUR RESORT...";
@@ -373,6 +491,8 @@ namespace AlpineResort.Game
             try
             {
                 AlpineTerrain.ActiveProfile = mountain;
+                Layout = layout;
+                AlpineTerrain.BorderTrails = Layout == ResortLayoutMode.FullMountain;
                 CurrentSlot = slot;
                 DayProgress = 0f;
                 Speed = 1f;
@@ -395,13 +515,24 @@ namespace AlpineResort.Game
                 BuildWorld();
                 if (savedData == null)
                 {
-                    SeedStartingResort();
+                    if (Layout == ResortLayoutMode.FullMountain)
+                        MountainNetwork.Seed(Sim, Visuals, mountain);
+                    else
+                        SeedStartingResort();
+                    // SyncResort rebuilds the forest once, after every seeded run
+                    // corridor is known, including on the normal build-tool path.
                     Visuals.SyncResort(Sim, true);
                 }
                 else
                 {
                     Sim.RestoreState(savedData.Simulation);
-                    Visuals.SyncResort(Sim, true);
+                    // SyncResort adds the restored run visuals and performs the one
+                    // forest rebuild after the run corridors are known. Full-mountain
+                    // runs keep the roster's OSM path instead of a generic S curve.
+                    Visuals.SyncResort(Sim, true, null,
+                        layout == ResortLayoutMode.FullMountain
+                            ? (System.Func<Run, List<Vector3>>)(run => MountainNetwork.SavedRunPath(mountain, run))
+                            : null);
                     for (int i = 0; i < Sim.SnowCannons.Count; i++)
                         Visuals.AddSnowCannon(Sim.SnowCannons[i]);
                 }
@@ -411,6 +542,8 @@ namespace AlpineResort.Game
                 if (Orbit != null)
                     Orbit.enabled = true;
                 SlotTransitionMessage = "";
+                if (savedData == null && Hud != null)
+                    Hud.ShowTutorial();
                 SaveCurrentSlot();
             }
             catch (Exception exception)
@@ -470,6 +603,7 @@ namespace AlpineResort.Game
                 Slot = CurrentSlot,
                 ResortName = "Glacier Ridge",
                 Mountain = AlpineTerrain.ActiveProfile,
+                Layout = Layout,
                 HoursPlayed = _loadedHours + (_sessionSeconds / 3600.0),
                 SeasonsCompleted = Sim.SeasonsCompleted,
                 Day = Sim.Day,
@@ -488,6 +622,7 @@ namespace AlpineResort.Game
 
         private void BuildWorld()
         {
+            AlpineTerrain.BorderTrails = Layout == ResortLayoutMode.FullMountain;
             GameCamera = Camera.main;
             if (GameCamera == null)
                 GameCamera = FindAnyObjectByType<Camera>();
@@ -503,6 +638,11 @@ namespace AlpineResort.Game
             GameCamera.nearClipPlane = 0.3f;
             GameCamera.farClipPlane = 4000f;
             GameCamera.clearFlags = CameraClearFlags.Skybox;
+            // The legacy AlpineTycoon camera turns these off; restore them for the resort view.
+            GameCamera.allowMSAA = true;
+            GameCamera.allowHDR = true;
+            GameCamera.targetTexture = null;
+            GameCamera.rect = new Rect(0f, 0f, 1f, 1f);
             ConfigurePresentationQuality();
 
             GameObject sunObject = new GameObject("Sun");
@@ -535,8 +675,8 @@ namespace AlpineResort.Game
             Visuals = visualsObject.AddComponent<ResortVisuals>();
             Visuals.Initialize(Terrain);
             Visuals.SetSeasonalState((float)Sim.SeasonalSnowCoverage);
-            if (ResortNetworkOverlay)
-                Visuals.SetResortNetworkOverlay(true, Sim);
+            if (ActiveOverlay != MapOverlay.None)
+                RefreshMapOverlay();
 
             Orbit = GameCamera.GetComponent<OrbitCamera>();
             if (Orbit == null)
@@ -544,10 +684,13 @@ namespace AlpineResort.Game
             Orbit.Camera = GameCamera;
             Orbit.Target = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
                 ? new Vector3(-150f, 105f, -80f)
-                : new Vector3(-210f, 440f, -335f);
+                : AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb
+                    ? new Vector3(170f, 105f, -100f)
+                    : new Vector3(-210f, 440f, -335f);
             Orbit.Yaw = 181f;
             Orbit.Pitch = 34f;
-            Orbit.Distance = AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? 320f : 390f;
+            Orbit.Distance = AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? 320f
+                : AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb ? 650f : 390f;
             Orbit.MinimumDistance = 72f;
             Orbit.Snap();
 
@@ -566,39 +709,11 @@ namespace AlpineResort.Game
 
         private void CreateHud()
         {
-            bool legacy = PlayerPrefs.GetInt("gr_hud_legacy", 0) != 0;
-            UsesLegacyHud = legacy;
-            if (legacy)
-            {
-                ResortHud fallback = gameObject.AddComponent<ResortHud>();
-                fallback.Game = this;
-                Hud = fallback;
-                fallback.ResetUi();
-                return;
-            }
-
-            ResortHudUgui hud = gameObject.AddComponent<ResortHudUgui>();
-            hud.Game = this;
-            Hud = hud;
-        }
-
-        public void UseFallbackHud(string reason)
-        {
-            if (Hud is ResortHud)
-                return;
-
-            MonoBehaviour old = Hud as MonoBehaviour;
-            if (old != null)
-                Destroy(old);
-
-            ResortHud fallback = gameObject.AddComponent<ResortHud>();
-            fallback.Game = this;
-            fallback.ResetUi();
-            Hud = fallback;
-            UsesLegacyHud = true;
-
-            string detail = string.IsNullOrEmpty(reason) ? "unknown error" : reason;
-            SetStatus("HUD error: " + detail + " - running the legacy HUD.", 20f);
+            Hud = GetComponent<ResortHud>();
+            if (Hud == null)
+                Hud = gameObject.AddComponent<ResortHud>();
+            Hud.Game = this;
+            Hud.ResetForSlot(AlpineTerrain.ActiveProfile);
         }
 
         private void ConfigurePresentationQuality()
@@ -661,16 +776,34 @@ namespace AlpineResort.Game
 
         public void SetSnowCoverageOverlay(bool enabled)
         {
-            SnowCoverageOverlay = enabled;
-            if (Visuals != null && Sim != null)
-                Visuals.SetSnowCoverageOverlay(enabled, Sim);
+            SetMapOverlay(enabled ? MapOverlay.Snowmaking : MapOverlay.None);
         }
 
         public void SetResortNetworkOverlay(bool enabled)
         {
-            ResortNetworkOverlay = enabled;
-            if (Visuals != null && Sim != null)
-                Visuals.SetResortNetworkOverlay(enabled, Sim);
+            SetMapOverlay(enabled ? MapOverlay.Network : MapOverlay.None);
+        }
+
+        /// <summary>Turns one map overlay on, or turns it off when it is already active.</summary>
+        public void ToggleMapOverlay(MapOverlay overlay)
+        {
+            SetMapOverlay(ActiveOverlay == overlay ? MapOverlay.None : overlay);
+        }
+
+        public void SetMapOverlay(MapOverlay overlay)
+        {
+            ActiveOverlay = overlay;
+            RefreshMapOverlay();
+        }
+
+        /// <summary>Redraws the active map overlay from the current simulation state.</summary>
+        public void RefreshMapOverlay()
+        {
+            if (Visuals == null || Sim == null)
+                return;
+            Visuals.SetSnowCoverageOverlay(ActiveOverlay == MapOverlay.Snowmaking, Sim);
+            Visuals.SetResortNetworkOverlay(ActiveOverlay == MapOverlay.Network, Sim);
+            Visuals.SetAnalysisOverlay(ActiveOverlay, Sim);
         }
 
         public void SetCinematicLook(bool enabled)
@@ -807,22 +940,35 @@ namespace AlpineResort.Game
             renderer.sortMode = ParticleSystemSortMode.Distance;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
-            Shader cloudShader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            // Sprites/Default reliably honours the texture and particle alpha. The URP
+            // particle shader defaults to opaque when created at runtime, which produced
+            // rectangular cloud cards over the mountain.
+            Shader cloudShader = Shader.Find("Sprites/Default");
             if (cloudShader == null)
-                cloudShader = Shader.Find("Sprites/Default");
+                cloudShader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
             if (cloudShader != null)
             {
                 _cloudMaterial = new Material(cloudShader);
                 _cloudMaterial.name = "Procedural alpine cloud";
                 _cloudTexture = CreateCloudTexture();
+                Color cloudColor = new Color(0.79f, 0.86f, 0.96f, 1f);
                 if (_cloudMaterial.HasProperty("_BaseMap"))
                     _cloudMaterial.SetTexture("_BaseMap", _cloudTexture);
                 if (_cloudMaterial.HasProperty("_MainTex"))
                     _cloudMaterial.SetTexture("_MainTex", _cloudTexture);
                 if (_cloudMaterial.HasProperty("_BaseColor"))
-                    _cloudMaterial.SetColor("_BaseColor", new Color(0.79f, 0.86f, 0.96f, 0f));
+                    _cloudMaterial.SetColor("_BaseColor", cloudColor);
                 if (_cloudMaterial.HasProperty("_Color"))
-                    _cloudMaterial.SetColor("_Color", new Color(0.79f, 0.86f, 0.96f, 0f));
+                    _cloudMaterial.SetColor("_Color", cloudColor);
+                _cloudMaterial.SetOverrideTag("RenderType", "Transparent");
+                _cloudMaterial.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                if (_cloudMaterial.HasProperty("_Surface"))
+                    _cloudMaterial.SetFloat("_Surface", 1f);
+                if (_cloudMaterial.HasProperty("_Blend"))
+                    _cloudMaterial.SetFloat("_Blend", 0f);
+                if (_cloudMaterial.HasProperty("_ZWrite"))
+                    _cloudMaterial.SetFloat("_ZWrite", 0f);
+                _cloudMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
                 renderer.sharedMaterial = _cloudMaterial;
             }
             _cloudCover.Play();
@@ -961,6 +1107,14 @@ namespace AlpineResort.Game
                 radiusX = 565f * 1.02f;
                 radiusZ = 650f * 1.02f;
             }
+            else if (AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb)
+            {
+                // The real resort footprint runs from Whistler's south-west flank
+                // through the village to Blackcomb's north-east flank.
+                center = new Vector2(170f, -100f);
+                radiusX = 690f * 1.01f;
+                radiusZ = 620f * 1.01f;
+            }
             else
             {
                 center = new Vector2(-270f, -520f);
@@ -1070,13 +1224,35 @@ namespace AlpineResort.Game
         /// <summary>Places the opening lift and two runs so the mountain is playable on day one.</summary>
         private void SeedStartingResort()
         {
-            Vector3 summitSearch = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
-                ? new Vector3(-332f, 0f, -575f)
-                : new Vector3(-270f, 0f, -520f);
+            Vector3 summitSearch = AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb
+                ? new Vector3(-58f, 0f, -456f)
+                : AlpineTerrain.ActiveProfile == MountainProfile.Stratton
+                    ? new Vector3(-332f, 0f, -575f)
+                    : new Vector3(-270f, 0f, -520f);
             Vector3 summit = FindSummit(summitSearch, 95f);
-            Vector3 basePoint = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
-                ? new Vector3(10f, 0f, 180f)
-                : new Vector3(summit.x - 4f, 0f, 210f);
+
+            Vector3 basePoint;
+            Vector3 firstBottom;
+            Vector3 secondBottom;
+            switch (AlpineTerrain.ActiveProfile)
+            {
+                case MountainProfile.Stratton:
+                    basePoint = new Vector3(10f, 0f, 180f);
+                    firstBottom = basePoint;
+                    secondBottom = new Vector3(-65f, 0f, 175f);
+                    break;
+                case MountainProfile.WhistlerBlackcomb:
+                    // Real OSM bases for the Village and Creekside gondolas.
+                    basePoint = new Vector3(-35.2f, 0f, 226f);
+                    firstBottom = basePoint;
+                    secondBottom = new Vector3(-301.5f, 0f, -16.9f);
+                    break;
+                default:
+                    basePoint = new Vector3(summit.x - 4f, 0f, 210f);
+                    firstBottom = new Vector3(summit.x - 6f, 0f, 180f);
+                    secondBottom = new Vector3(summit.x + 92f, 0f, 175f);
+                    break;
+            }
             basePoint.y = AlpineTerrain.SampleHeight(basePoint.x, basePoint.z);
 
             float length, vertical, steepness;
@@ -1093,8 +1269,8 @@ namespace AlpineResort.Game
             else
                 Debug.LogWarning("Could not seed the starting lift: " + error);
 
-            SeedRun(summit, new Vector3(AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? 10f : summit.x - 6f, 0f, 180f), 1);
-            SeedRun(summit, new Vector3(AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? -65f : summit.x + 92f, 0f, 175f), 2);
+            SeedRun(summit, firstBottom, 1);
+            SeedRun(summit, secondBottom, 2);
             Sim.RefreshServedRuns();
         }
 
@@ -1152,6 +1328,8 @@ namespace AlpineResort.Game
 
         private void AdvanceDay(bool resetDayProgress)
         {
+            if (Sim == null || Sim.CalendarPaused)
+                return;
             if (resetDayProgress)
                 DayProgress = 0f;
             bool wasSeasonClosed = Sim.SeasonComplete;
@@ -1202,6 +1380,8 @@ namespace AlpineResort.Game
             if (keyboard == null)
                 return;
             if (Hud != null && Hud.IsTyping)
+                return;
+            if (Hud != null && Hud.ModalOpen)
                 return;
             bool overUi = Hud != null && Hud.PointerOverUi;
 
@@ -1259,7 +1439,9 @@ namespace AlpineResort.Game
         {
             if (Orbit == null)
                 return;
-            Orbit.FocusOn(new Vector3(10f, AlpineTerrain.SampleHeight(10f, 180f) + 28f, 180f), 250f);
+            Vector3 village = new Vector3(0f, 0f, 270f);
+            village.y = AlpineTerrain.SampleHeight(village.x, village.z) + 28f;
+            Orbit.FocusOn(village, 250f);
             SetStatus("Camera focused on the base lodge. Press Tab to inspect lifts.", 5f);
         }
 
@@ -1774,20 +1956,21 @@ namespace AlpineResort.Game
             if (path == null || path.Count < 2)
                 return;
 
-            float worldToMeters = AlpineTerrain.ActiveProfile == MountainProfile.Stratton
-                ? AlpineTerrain.StrattonWorldToMeters : 1f;
+            float horizontalScale = AlpineTerrain.HorizontalWorldToMeters;
+            float verticalScale = AlpineTerrain.VerticalWorldToMeters;
             _trailDistanceScratch.Clear();
             _trailDistanceScratch.Add(0f);
             float horizontalMeters = 0f;
             for (int i = 1; i < path.Count; i++)
             {
                 Vector2 flatDelta = new Vector2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
-                horizontalMeters += flatDelta.magnitude * worldToMeters;
-                _trailDistanceScratch.Add(_trailDistanceScratch[i - 1] + Vector3.Distance(path[i - 1], path[i]) * worldToMeters);
+                float stepMeters = flatDelta.magnitude * horizontalScale;
+                horizontalMeters += stepMeters;
+                _trailDistanceScratch.Add(_trailDistanceScratch[i - 1] + stepMeters);
             }
 
             if (horizontalMeters > 0.01f)
-                averagePitchPercent = Mathf.Abs(path[path.Count - 1].y - path[0].y) * worldToMeters / horizontalMeters * 100f;
+                averagePitchPercent = Mathf.Abs(path[path.Count - 1].y - path[0].y) * verticalScale / horizontalMeters * 100f;
 
             float totalLengthMeters = _trailDistanceScratch[_trailDistanceScratch.Count - 1];
             float windowMeters = Mathf.Min(30f, totalLengthMeters);
@@ -1809,8 +1992,8 @@ namespace AlpineResort.Game
                 float t = Mathf.Clamp01((targetDistance - segmentStart) / segmentLength);
                 Vector3 endPoint = Vector3.Lerp(path[segmentIndex - 1], path[segmentIndex], t);
                 Vector2 horizontal = new Vector2(endPoint.x - path[startIndex].x, endPoint.z - path[startIndex].z);
-                float runMeters = horizontal.magnitude * worldToMeters;
-                float dropMeters = Mathf.Abs(endPoint.y - path[startIndex].y) * worldToMeters;
+                float runMeters = horizontal.magnitude * horizontalScale;
+                float dropMeters = Mathf.Abs(endPoint.y - path[startIndex].y) * verticalScale;
                 if (runMeters > 0.01f)
                     steepest30mPitchPercent = Mathf.Max(steepest30mPitchPercent, dropMeters / runMeters * 100f);
             }
@@ -1921,7 +2104,7 @@ namespace AlpineResort.Game
                 run.AveragePitchPercent = averagePitch;
                 run.Steepest30mPitchPercent = steepest30mPitch;
                 Visuals.AddRun(run);
-                Visuals.SyncResort(Sim, true);
+                Visuals.SyncResort(Sim, true, new[] { path });
                 Sim.RefreshServedRuns();
                 SelectedRunId = run.Id;
                 SetStatus(run.Served
@@ -1971,14 +2154,13 @@ namespace AlpineResort.Game
                 }
                 cannon.Yaw = SnowCannonYaw;
                 cannon.ElevationM = AlpineTerrain.SampleHeight(cannon.X, cannon.Z) *
-                    (AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? AlpineTerrain.StrattonWorldToMeters : 1f);
+                    AlpineTerrain.VerticalWorldToMeters;
                 Visuals.AddSnowCannon(cannon);
                 SetStatus(SnowGunSpec.Get(ToolSnowGunType).Name + " installed for " + LoanBook.FormatMoney(SnowGunSpec.Get(ToolSnowGunType).BuildCost) + ".", 6f);
                 AwaitingBuildConfirmation = false;
             }
 
-            if (SnowCoverageOverlay && Visuals != null)
-                Visuals.SetSnowCoverageOverlay(true, Sim);
+            RefreshMapOverlay();
             if (Tool != BuildTool.SnowCannon)
                 CancelTool();
         }

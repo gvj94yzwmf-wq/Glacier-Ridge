@@ -73,3 +73,9 @@ crashlytics-build.properties
 # Temporary auto-generated Android Assets
 /[Aa]ssets/[Ss]treamingAssets/aa.meta
 /[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# Local snapshot copies of the project (stale duplicates, never compiled)
+/artifacts/
+# Unity regenerates a solution named after the project folder; the tracked
+# Glacier-Ridge.slnx stays the one we use.
+/*.slnx

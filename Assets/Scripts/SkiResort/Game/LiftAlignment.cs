@@ -34,7 +34,6 @@ namespace AlpineResort.Game
     /// clearance are checked against the real terrain instead of a straight interpolation.
     /// The survey is shared by the construction preview, the inspector and the 3D tower builder.
     /// </summary>
-    // DUMMY EDIT 2 - safe to remove. Verifies the latest local lift changes reach GitHub.
     public static class LiftAlignment
     {
         public const int MaxSurveyTowers = 28;
@@ -42,7 +41,12 @@ namespace AlpineResort.Game
 
         public static float WorldToMeters
         {
-            get { return AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? AlpineTerrain.StrattonWorldToMeters : 1f; }
+            get { return AlpineTerrain.HorizontalWorldToMeters; }
+        }
+
+        public static float VerticalToMeters
+        {
+            get { return AlpineTerrain.VerticalWorldToMeters; }
         }
 
         public static LiftSurvey Survey(List<Vector3> route, LiftKind kind)
@@ -57,13 +61,19 @@ namespace AlpineResort.Game
 
             Vector3 first = route[0];
             Vector3 last = route[route.Count - 1];
-            float worldToMeters = WorldToMeters;
-            float lengthWorld = 0f;
+            float horizontalScale = AlpineTerrain.HorizontalWorldToMeters;
+            float verticalScale = AlpineTerrain.VerticalWorldToMeters;
+            float lengthMeters = 0f;
             for (int i = 1; i < route.Count; i++)
-                lengthWorld += Vector3.Distance(route[i - 1], route[i]);
-            survey.LengthM = lengthWorld * worldToMeters;
-            survey.RiseM = (last.y - first.y) * worldToMeters;
-            float flat = new Vector2(last.x - first.x, last.z - first.z).magnitude * worldToMeters;
+            {
+                Vector3 step = route[i] - route[i - 1];
+                float run = new Vector2(step.x, step.z).magnitude * horizontalScale;
+                float rise = step.y * verticalScale;
+                lengthMeters += Mathf.Sqrt(run * run + rise * rise);
+            }
+            survey.LengthM = lengthMeters;
+            survey.RiseM = (last.y - first.y) * verticalScale;
+            float flat = new Vector2(last.x - first.x, last.z - first.z).magnitude * horizontalScale;
             survey.AverageGradePercent = flat > 0.5f ? survey.RiseM / flat * 100f : 0f;
 
             LiftSpec spec = LiftSpec.Get(kind);
@@ -73,8 +83,8 @@ namespace AlpineResort.Game
             spans = towerCount + 1;
 
             float clearance = (float)LiftEngineering.ClearanceFor(kind);
-            float baseGroundM = first.y * worldToMeters;
-            float topGroundM = last.y * worldToMeters;
+            float baseGroundM = first.y * verticalScale;
+            float topGroundM = last.y * verticalScale;
             float baseCableM = baseGroundM + clearance;
             float topCableM = topGroundM + clearance;
 
@@ -93,7 +103,7 @@ namespace AlpineResort.Game
                 float t = (i + 1f) / spans;
                 Vector3 point = Vector3.Lerp(first, last, t);
                 float groundWorld = AlpineTerrain.SampleHeight(point.x, point.z);
-                float groundM = groundWorld * worldToMeters;
+                float groundM = groundWorld * verticalScale;
                 float cableM = Mathf.Lerp(baseCableM, topCableM, t);
                 float distance = survey.LengthM * t;
                 float span = distance - previousDistance;
@@ -102,13 +112,13 @@ namespace AlpineResort.Game
                 previousDistance = distance;
 
                 // Footing grade along the line and the side slope the tower pads sit across.
-                float stepWorld = Mathf.Max(1f, 4f / Mathf.Max(1f, worldToMeters));
+                float stepWorld = Mathf.Max(1f, 4f / Mathf.Max(1f, horizontalScale));
                 float ahead = AlpineTerrain.SampleHeight(point.x + flatDirection.x * stepWorld, point.z + flatDirection.z * stepWorld);
                 float behind = AlpineTerrain.SampleHeight(point.x - flatDirection.x * stepWorld, point.z - flatDirection.z * stepWorld);
-                float alongGrade = (ahead - behind) * worldToMeters / (stepWorld * 2f * worldToMeters) * 100f;
+                float alongGrade = (ahead - behind) * verticalScale / (stepWorld * 2f * horizontalScale) * 100f;
                 float left = AlpineTerrain.SampleHeight(point.x + across.x * stepWorld, point.z + across.z * stepWorld);
                 float right = AlpineTerrain.SampleHeight(point.x - across.x * stepWorld, point.z - across.z * stepWorld);
-                float cross = Mathf.Abs(left - right) * worldToMeters / (stepWorld * 2f * worldToMeters) * 100f;
+                float cross = Mathf.Abs(left - right) * verticalScale / (stepWorld * 2f * horizontalScale) * 100f;
 
                 towers[i] = new LiftTower
                 {
@@ -137,7 +147,7 @@ namespace AlpineResort.Game
             {
                 float t = (float)i / ClearanceSamples;
                 Vector3 point = Vector3.Lerp(first, last, t);
-                float groundM = AlpineTerrain.SampleHeight(point.x, point.z) * worldToMeters;
+                float groundM = AlpineTerrain.SampleHeight(point.x, point.z) * verticalScale;
                 float cableM = Mathf.Lerp(baseCableM, topCableM, t);
                 int spanIndex = Mathf.Clamp(Mathf.FloorToInt(t * spans), 0, spans - 1);
                 float spanStart = (float)spanIndex / spans;

@@ -1,6 +1,13 @@
 # Glacier Ridge implementation status
 
-Updated: 2026-12-05
+Updated: 2026-12-16
+
+## Releases
+
+- **V1.2.1 — Camera fix (2026-12-16):** patch for V1.2. Removes the old scene camera that fought `OrbitCamera` on spawn, restores the camera settings it changed, and drops ski mode in below the top lift station. No simulation or save format changes.
+- **V1.2 — Mountain analysis and map overlays (2026-12-15):** ranked bottlenecks, guest-flow/snow-surface/build-risk overlays, one live capacity value, board-upgrade visual sync and a working board snowmaking project, and overlay refresh fixes. No save format changes.
+
+Full release notes for both versions are in `CHANGELOG.md`.
 
 ## Completed
 
@@ -26,19 +33,18 @@ Updated: 2026-12-05
 
 - Chapter 1: partial. Day catch-up, pooling, shared lift/snow-gun definitions, and versioned saves are implemented. Fixed-rate simulation ticks, the full spatial hash, and a centralized command dispatcher are still outstanding.
 - Chapter 2: partial. Placement includes terrain raycasts, confirmation, cost checks, and rollback; the preview explains open-trail connectivity and now surveys tower spans, footing grades and cable clearance. A full lift inspection card with per-component wear, service history and repair actions is implemented. Remaining: deeper build-risk and corridor-propagation analysis beyond the straight lift line.
-- Chapter 3: partial. Home/Tab camera focus, the active-tool boundary, trail pitch grading, and lift/trail network plus snowmaking overlays are implemented. Bottleneck analysis and guest-flow/snow-surface/build-risk overlays are outstanding.
+- Chapter 3: partial. Home/Tab camera focus, the active-tool boundary, trail pitch grading, lift/trail network plus snowmaking overlays, ranked bottleneck analysis and the guest-flow, snow-surface and build-risk overlays are implemented. Remaining: deeper guest-flow and terrain build-risk analysis beyond trail-level data.
 - Chapters 4–7: not yet completed.
 
 ## Verification
 
-- The pure `SkiResort.Sim` assembly was compiled with the .NET 8 SDK at 0 warnings and 0 errors; the terrain survey also compiled against a Unity API stub.
-- All scripts under `Assets/Scripts` pass a Roslyn C# syntax parse.
-- Existing NUnit suite: 11 of 12 pass. The one failure (`DailyReportExplainsVisitorGroupsAndNextAction` expects the visitor mix to say "Beginners" while the unchanged report says "First-timers") reproduces on HEAD once its missing `FreshSnowCm` compile error is patched, so it predates this lift work.
-- Lift engineering tests: 8 of 8 pass headlessly in Unity 6000.6.4f1 EditMode and in a plain NUnit host, covering component wear and overdue service, wind holds and tower-driven wind limits, queue/wait math, per-component replacement, legacy save migration and save round-trip.
+- EditMode suite: 46 of 46 pass in Unity 6000.6.4f1 (ResortSim, LiftEngineering, SnowSurface, ResortAnalysis).
+- The Unity 6 project compiles in batch mode with 0 errors.
+- A standalone V1.2 player probe at 1280x720, 1024x768 and 800x600 checked the Mountain Analysis card and the five overlays switched on and off, and captured the Build tab in screenshots. At 1280x720 it also checked the board new run and snowmaking projects and the coverage overlay rebuild on a day tick. All 112 checks passed with 0 exceptions, and the orbit camera moved 0.000 in every check.
+- A standalone camera probe at 1280x720 checked the menu view, a new slot, ski mode and a continued slot: the legacy camera is gone, the orbit camera stayed still after a new slot (60 frames), after ski mode (30 frames) and after Continue (60 frames) with zero position and rotation change, ski mode started with over 3 units of terrain clearance and returned to the orbit view, and the player logged 0 exceptions.
 - A headless 370-day simulation exercised lift construction, wear, breakdowns, overhaul, save/restore and legacy migration without exceptions.
-- All game and UI scripts also compile semantically against Unity 2021 reference assemblies with small URP stubs (0 warnings, 0 errors). The actual Unity 6 project was not opened, built or run here, and no live in-game visual inspection was performed.
-- No `.meta` files were manually edited.
+- New scripts ship with their `.meta` files; no existing `.meta` file was edited.
 
 ## Next work
 
-Continue Chapter 3 with network bottleneck analysis and the guest-flow/snow-surface/build-risk overlays, then proceed through Chapters 4–7. Validate the new lift hardware and inspection card in the Unity editor. The full seven-chapter manual has not been completed.
+Proceed through Chapters 4–7, then finish the remaining Chapter 1–3 items (fixed-rate ticks, full spatial hash, command dispatcher, corridor-propagation build-risk analysis, deeper guest-flow analysis). Validate the release in the Unity editor. The full seven-chapter manual has not been completed.

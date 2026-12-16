@@ -17,6 +17,7 @@ namespace AlpineResort.Sim
         public bool BoardMeetingPending;
         public int BoardMeetingMonth, BoardGroomingLevel, BoardSnowmakingLevel, BoardLiftLevel, BoardStaffLevel;
         public bool SeasonChallengeServedRun;
+        public bool StaffResearchOfferUsed;
         public Run[] Runs;
         public Lift[] Lifts;
         public int[] PreCloseLiftIds, PreCloseRunIds;
@@ -430,6 +431,8 @@ namespace AlpineResort.Sim
         public double Steepest30mPitchPercent;
         public double SnowQuality = 94.0;
         public double SnowDepthCm = 95.0;
+        public SnowSurface Surface = SnowSurface.Packed;
+        public int LastGroomedDay = -1;
         public bool IsOpen = true;
         public bool AutoGroom = true;
         public bool AutoClosedForSnow;

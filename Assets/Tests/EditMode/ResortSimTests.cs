@@ -23,6 +23,13 @@ namespace AlpineResort.Tests
             return sim;
         }
 
+        private static void TickResolvingBoardMeetings(ResortSim sim)
+        {
+            if (sim.BoardMeetingPending)
+                sim.DeclineBoardMeeting();
+            sim.Tick();
+        }
+
         [Test]
         public void BoardMeetingAcceptsOneCClassUpgradeAndCloses()
         {
@@ -37,13 +44,60 @@ namespace AlpineResort.Tests
         }
 
         [Test]
+        public void BoardSnowCannonUpgradeUnlocksSnowmakingAndInstallsMachine()
+        {
+            var sim = NewResort();
+            Assert.That(sim.Tech.SnowmakingUnlocked, Is.False);
+            sim.PrepareBoardMeeting();
+
+            Assert.That(sim.AcceptBoardUpgrade("snow_cannons"), Is.True, sim.Message);
+            Assert.That(sim.SnowCannons.Count, Is.EqualTo(1));
+            Assert.That(sim.SnowCannons[0].Type, Is.EqualTo(SnowGunType.FanGun));
+            Assert.That(sim.Tech.SnowmakingUnlocked, Is.True);
+            Assert.That(sim.BoardMeetingPending, Is.False);
+        }
+
+        [Test]
+        public void BoardSnowCannonUpgradeFallsBackToAnOpenRun()
+        {
+            var sim = new ResortSim(20261202);
+            Assert.That(sim.TryBuildLift(LiftKind.Chair4, 400f, -400f, 400f, -520f,
+                1100, 152, true, out _, out string error), Is.True, error);
+            Assert.That(sim.TryBuildRun(400f, -520f, 400f, -400f, 1120, 152, 22,
+                true, out _, out error), Is.True, error);
+            sim.RefreshServedRuns();
+            sim.PrepareBoardMeeting();
+
+            Assert.That(sim.AcceptBoardUpgrade("snow_cannons"), Is.True, sim.Message);
+            Assert.That(sim.SnowCannons.Count, Is.EqualTo(1));
+            Assert.That(sim.SnowCannons[0].X, Is.EqualTo(400f).Within(0.01f));
+            Assert.That(sim.SnowCannons[0].Z, Is.EqualTo(-460f).Within(0.01f));
+            Assert.That(sim.Tech.SnowmakingUnlocked, Is.True);
+            Assert.That(sim.BoardMeetingPending, Is.False);
+        }
+
+        [Test]
+        public void PaidGroomingUpdatesSurfaceAndGroomDay()
+        {
+            var sim = NewResort();
+            var run = sim.Runs[0];
+            run.SnowQuality = 60.0;
+            run.SnowDepthCm = 60.0;
+            run.LastGroomedDay = -1;
+
+            Assert.That(sim.TryGroomNow(run.Id, out string error), Is.True, error);
+            Assert.That(run.LastGroomedDay, Is.EqualTo(sim.Day));
+            Assert.That(run.Surface, Is.EqualTo(SnowSurface.Groomed));
+        }
+
+        [Test]
         public void DailyReportExplainsVisitorGroupsAndNextAction()
         {
             var sim = NewResort();
             sim.Tick();
 
             Assert.That(sim.Last.Headline, Is.Not.Empty);
-            Assert.That(sim.Last.VisitorMix, Does.Contain("Beginners"));
+            Assert.That(sim.Last.VisitorMix, Does.Contain("First-timers"));
             Assert.That(sim.Last.VisitorMix, Does.Contain("Families"));
             Assert.That(sim.Last.VisitorMix, Does.Contain("Experts"));
             Assert.That(sim.Last.GuestFeedback, Is.Not.Empty);
@@ -127,6 +181,30 @@ namespace AlpineResort.Tests
         }
 
         [Test]
+        public void CClassStaffOfferImplementsOneResearchImmediatelyForFree()
+        {
+            var sim = NewResort();
+            sim.Tech.Unlock("staff_c");
+            double cashBefore = sim.Cash;
+
+            Assert.That(sim.TryUseStaffResearchOffer("snow_lances", out string error), Is.False);
+            Assert.That(error, Does.Contain("Snow Cannons"));
+            sim.Tech.Unlock("snowmaking");
+
+            Assert.That(sim.TryUseStaffResearchOffer("snow_lances", out error), Is.True, error);
+            Assert.That(sim.Tech.Has("snow_lances"), Is.True);
+            Assert.That(sim.Cash, Is.EqualTo(cashBefore));
+            Assert.That(sim.Tech.IsResearching, Is.False);
+            Assert.That(sim.Tech.StaffResearchOfferUsed, Is.True);
+            Assert.That(sim.TryUseStaffResearchOffer("groomfleet", out error), Is.False);
+
+            var restored = new ResortSim(74);
+            restored.RestoreState(sim.CaptureState());
+            Assert.That(restored.Tech.Has("snow_lances"), Is.True);
+            Assert.That(restored.Tech.StaffResearchOfferUsed, Is.True);
+        }
+
+        [Test]
         public void LancePlacementCannotBypassItsResearchUnlock()
         {
             var sim = NewResort();
@@ -139,6 +217,21 @@ namespace AlpineResort.Tests
             Assert.That(error, Does.Contain("Snow Lances"));
             Assert.That(sim.Cash, Is.EqualTo(cashBefore));
             Assert.That(sim.SnowCannons, Is.Empty);
+        }
+
+        [Test]
+        public void PaidFanGunCannotBypassSnowmakingResearch()
+        {
+            var sim = NewResort();
+            double cashBefore = sim.Cash;
+
+            bool built = sim.TryBuildSnowCannon(10f, 180f, SnowGunType.FanGun, false, out _, out string error);
+
+            Assert.That(built, Is.False);
+            Assert.That(error, Does.Contain("Snow Cannons"));
+            Assert.That(sim.Cash, Is.EqualTo(cashBefore));
+            Assert.That(sim.SnowCannons, Is.Empty);
+            Assert.That(sim.Tech.SnowmakingUnlocked, Is.False);
         }
 
         [Test]
@@ -176,7 +269,7 @@ namespace AlpineResort.Tests
             double interestPaidAtClose = sim.Loans.Loans[0].InterestPaid;
 
             for (int i = 0; i < 35; i++)
-                sim.Tick();
+                TickResolvingBoardMeetings(sim);
 
             Assert.That(sim.SeasonComplete, Is.True);
             Assert.That(sim.Cash, Is.EqualTo(cashAtClose).Within(0.01));
@@ -196,12 +289,13 @@ namespace AlpineResort.Tests
             bool sawEvent = false;
             for (int i = 0; i < 370 && !sim.SeasonReviewPending && !sim.Bankruptcy; i++)
             {
-                sim.Tick();
+                TickResolvingBoardMeetings(sim);
                 sawEvent |= !string.IsNullOrEmpty(sim.Last.EventName);
             }
 
             Assert.That(sim.SeasonReviewPending, Is.True);
             Assert.That(sim.Bankruptcy, Is.False);
+            Assert.That(sim.BoardMeetingPending, Is.False);
             Assert.That(sawEvent, Is.True);
             Assert.That(sim.LastSeasonReview, Does.Contain("CHALLENGE CLEARED"));
             Assert.That(sim.LastSeasonReview, Does.Contain("NEXT SEASON"));
@@ -211,7 +305,88 @@ namespace AlpineResort.Tests
             Assert.That(restored.LastSeasonReview, Is.EqualTo(sim.LastSeasonReview));
             Assert.That(restored.StartNextSeason(), Is.True);
             Assert.That(restored.SeasonReviewPending, Is.False);
+            Assert.That(restored.BoardMeetingPending, Is.True);
             Assert.That(restored.CurrentChallengeName, Is.EqualTo("POWDER STEWARD"));
+        }
+
+        [Test]
+        public void BoardMeetingPausesCalendarUntilResolved()
+        {
+            var sim = NewResort();
+            sim.PrepareBoardMeeting();
+            Assert.That(sim.BoardMeetingPending, Is.True);
+
+            int day = sim.Day;
+            int calendarDay = sim.CalendarDay;
+            double cash = sim.Cash;
+            sim.Tick();
+            sim.Tick();
+
+            Assert.That(sim.Day, Is.EqualTo(day));
+            Assert.That(sim.CalendarDay, Is.EqualTo(calendarDay));
+            Assert.That(sim.Cash, Is.EqualTo(cash));
+
+            sim.DeclineBoardMeeting();
+            sim.Tick();
+            Assert.That(sim.Day, Is.EqualTo(day + 1));
+            Assert.That(sim.CalendarDay, Is.EqualTo(calendarDay + 1));
+        }
+
+        [Test]
+        public void SeasonReviewAndBoardMeetingNeverOverlap()
+        {
+            var sim = NewResort(addThirdRun: true);
+            for (int i = 0; i < 370 && !sim.SeasonReviewPending && !sim.Bankruptcy; i++)
+                TickResolvingBoardMeetings(sim);
+
+            Assert.That(sim.SeasonReviewPending, Is.True);
+            Assert.That(sim.BoardMeetingPending, Is.False);
+            sim.PrepareBoardMeeting();
+            Assert.That(sim.BoardMeetingPending, Is.False);
+            int day = sim.Day;
+            sim.Tick();
+            Assert.That(sim.Day, Is.EqualTo(day));
+
+            Assert.That(sim.StartNextSeason(), Is.True);
+            Assert.That(sim.SeasonReviewPending, Is.False);
+            Assert.That(sim.BoardMeetingPending, Is.True);
+            day = sim.Day;
+            sim.Tick();
+            Assert.That(sim.Day, Is.EqualTo(day));
+
+            sim.DeclineBoardMeeting();
+            sim.Tick();
+            Assert.That(sim.Day, Is.EqualTo(day + 1));
+        }
+
+        [Test]
+        public void OlderSaveWithBothModalsPendingResolvesReviewThenBoardMeeting()
+        {
+            var sim = NewResort();
+            sim.PrepareBoardMeeting();
+            var state = sim.CaptureState();
+            state.SeasonReviewPending = true;
+            state.LastSeasonReview = "SEASON 1 COMPLETE";
+            state.BoardMeetingPending = true;
+            state.BoardMeetingMonth = 12;
+            var restored = new ResortSim(99);
+            restored.RestoreState(state);
+
+            Assert.That(restored.SeasonReviewPending, Is.True);
+            Assert.That(restored.BoardMeetingPending, Is.True);
+            int day = restored.Day;
+            restored.Tick();
+            Assert.That(restored.Day, Is.EqualTo(day));
+
+            Assert.That(restored.StartNextSeason(), Is.True);
+            Assert.That(restored.SeasonReviewPending, Is.False);
+            Assert.That(restored.BoardMeetingPending, Is.True);
+            restored.Tick();
+            Assert.That(restored.Day, Is.EqualTo(day));
+
+            restored.DeclineBoardMeeting();
+            restored.Tick();
+            Assert.That(restored.Day, Is.EqualTo(day + 1));
         }
 
         [Test]

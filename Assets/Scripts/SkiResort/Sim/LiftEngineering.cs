@@ -8,7 +8,6 @@ namespace AlpineResort.Sim
     /// C# so the Unity layer can only render what the simulation decides: line geometry,
     /// carrier spacing, drive-line wear, wind holds, power draw, queues and service history.
     /// </summary>
-    // DUMMY EDIT - safe to remove. Verifies the local lift-detail branch reaches GitHub.
     public static class LiftEngineering
     {
         public const double ElectricityDollarsPerKwh = 0.135;
@@ -495,7 +494,7 @@ namespace AlpineResort.Sim
 
         /// <summary>Everything the inspection card needs, with no Unity dependencies.</summary>
         public static LiftInspectionReport Inspect(Lift lift, IList<Run> runs, double staffingRatio,
-            double techThroughputBonus, double openHours, double windKph)
+            double techThroughputBonus, double openHours, double windKph, ResortSpatialIndex spatial = null)
         {
             LiftInspectionReport report = new LiftInspectionReport();
             if (lift == null)
@@ -510,15 +509,24 @@ namespace AlpineResort.Sim
             double current = EffectiveHourlyCapacity(lift, staffingRatio, techThroughputBonus);
             int served = 0;
             double servedVertical = 0.0;
-            for (int i = 0; runs != null && i < runs.Count; i++)
+            List<Run> spatialRuns = null;
+            if (spatial != null && spatial.IsBuilt)
             {
-                Run run = runs[i];
+                spatialRuns = new List<Run>(8);
+                spatial.QueryRunsNearTop(lift.TopX, lift.TopZ, ResortSim.LiftServiceRadiusM, spatialRuns);
+            }
+            for (int i = 0; i < (spatialRuns != null ? spatialRuns.Count : (runs != null ? runs.Count : 0)); i++)
+            {
+                Run run = spatialRuns != null ? spatialRuns[i] : runs[i];
                 if (run == null || !run.IsOpen)
                     continue;
-                double dx = lift.TopX - run.TopX;
-                double dz = lift.TopZ - run.TopZ;
-                if (dx * dx + dz * dz > 140.0 * 140.0)
-                    continue;
+                if (spatialRuns == null)
+                {
+                    double dx = lift.TopX - run.TopX;
+                    double dz = lift.TopZ - run.TopZ;
+                    if (dx * dx + dz * dz > ResortSim.LiftServiceRadiusM * ResortSim.LiftServiceRadiusM)
+                        continue;
+                }
                 served++;
                 servedVertical += run.VerticalM;
             }

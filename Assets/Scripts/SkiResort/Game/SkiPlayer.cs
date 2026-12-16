@@ -10,17 +10,24 @@ namespace AlpineResort.Game
     /// <summary>You, on skis. Press F from the resort view to drop in on a run.</summary>
     public sealed class SkiPlayer : MonoBehaviour
     {
+        private const float BodyClearanceM = 0.6f;
+        private const float TrackClearanceM = 0.15f;
+
         public bool Active;
         public bool Finished;
         public float SpeedKmh;
         public float TopSpeedKmh;
         public float Vertical;
+        public float ElapsedSeconds;
+        public int GatesPassed;
+        public int GatesTotal;
         public string Result = "";
         public event Action RunCompleted;
 
         private Camera _camera;
         private Transform _body;
-        private TrailRenderer _trail;
+        private SkiTracks _tracks;
+        private float _surfaceTimer;
         private List<Vector3> _path;
         private Vector3 _position;
         private Vector3 _bottom;
@@ -30,6 +37,11 @@ namespace AlpineResort.Game
         private bool _grounded = true;
         private float _startHeight;
         private float _finishTimer;
+        private readonly List<Vector3> _gatePoints = new List<Vector3>(3);
+        private readonly List<Vector3> _gateTangents = new List<Vector3>(3);
+        private readonly List<bool> _gatePassed = new List<bool>(3);
+        private readonly List<GameObject> _gateVisuals = new List<GameObject>(3);
+        private Transform _gateRoot;
 
         public void Initialize(Camera camera)
         {
@@ -38,15 +50,10 @@ namespace AlpineResort.Game
             _body.SetParent(transform, false);
             _body.gameObject.SetActive(false);
 
-            GameObject trailObject = new GameObject("Trail");
-            trailObject.transform.SetParent(_body, false);
-            _trail = trailObject.AddComponent<TrailRenderer>();
-            _trail.time = 1.6f;
-            _trail.startWidth = 0.55f;
-            _trail.endWidth = 0.05f;
-            _trail.material = MeshKit.Unlit(new Color(0.9f, 0.95f, 1f, 0.55f));
-            _trail.numCapVertices = 2;
-            _trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // Keep both trail centres 0.15 m above the snow in the same vertical units
+            // as the body, so uneven terrain cannot hide them on any profile.
+            _tracks = SkiTracks.Attach(_body.gameObject,
+                (TrackClearanceM - BodyClearanceM) / CurrentVerticalWorldToMeters);
         }
 
         private GameObject BuildBody()
@@ -81,8 +88,22 @@ namespace AlpineResort.Game
                 return;
             _path = path;
             _bottom = bottom;
-            _position = path[0] + Vector3.up * 0.6f;
-            Vector3 startDirection = path[1] - path[0];
+            // Drop in just below the top terminal: the third-person camera sits 13 units
+            // behind the skier and would otherwise look straight through the station.
+            const float cameraClearance = 22f;
+            int startIndex = 0;
+            float cleared = 0f;
+            for (int i = 1; i < path.Count; i++)
+            {
+                cleared += new Vector2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z).magnitude;
+                startIndex = i;
+                if (cleared >= cameraClearance)
+                    break;
+            }
+            if (startIndex >= path.Count - 1)
+                startIndex = 0;
+            _position = path[startIndex] + Vector3.up * 0.6f;
+            Vector3 startDirection = path[Mathf.Min(startIndex + 1, path.Count - 1)] - path[startIndex];
             startDirection.y = 0f;
             _yaw = startDirection.sqrMagnitude > 0.001f
                 ? Quaternion.LookRotation(startDirection.normalized, Vector3.up).eulerAngles.y
@@ -94,6 +115,16 @@ namespace AlpineResort.Game
             TopSpeedKmh = 0f;
             Vertical = 0f;
             SpeedKmh = 0f;
+            ElapsedSeconds = 0f;
+            GatesPassed = 0;
+            _gatePoints.Clear();
+            _gateTangents.Clear();
+            _gatePassed.Clear();
+            BuildGates(path);
+            for (int g = 0; g < _gatePoints.Count; g++)
+                _gatePassed.Add(false);
+            GatesTotal = _gatePoints.Count;
+            CreateGateVisuals();
             Finished = false;
             Result = "";
             _finishTimer = 0f;
@@ -101,7 +132,10 @@ namespace AlpineResort.Game
             _body.gameObject.SetActive(true);
             _body.position = _position;
             _body.rotation = Quaternion.Euler(0f, _yaw, 0f);
-            _trail.Clear();
+            if (_tracks != null)
+                _tracks.Clear();
+            ConfigureTrackSurface();
+            SnapCamera();
         }
 
         public void Stop()
@@ -110,8 +144,9 @@ namespace AlpineResort.Game
             Finished = false;
             if (_body != null)
                 _body.gameObject.SetActive(false);
-            if (_trail != null)
-                _trail.Clear();
+            if (_tracks != null)
+                _tracks.Clear();
+            ClearGateVisuals();
         }
 
         private void Update()
@@ -122,10 +157,19 @@ namespace AlpineResort.Game
             float delta = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
             if (delta <= 0f)
                 return;
+            if (!Finished)
+                ElapsedSeconds += delta;
 
             ReadInput(delta);
             Simulate(delta);
             UpdateCamera(delta);
+
+            _surfaceTimer -= delta;
+            if (_surfaceTimer <= 0f)
+            {
+                _surfaceTimer = 0.8f;
+                ConfigureTrackSurface();
+            }
 
             if (Finished)
             {
@@ -184,7 +228,7 @@ namespace AlpineResort.Game
 
             if (jump && _grounded)
             {
-                _verticalVelocity = 6.4f / CurrentWorldToMeters;
+                _verticalVelocity = 6.4f / CurrentVerticalWorldToMeters;
                 _grounded = false;
             }
         }
@@ -195,6 +239,7 @@ namespace AlpineResort.Game
         private void Simulate(float delta)
         {
             float worldToMeters = CurrentWorldToMeters;
+            float verticalToMeters = CurrentVerticalWorldToMeters;
             Vector3 normal = AlpineTerrain.SampleNormal(_position.x, _position.z);
             float slopeDegrees = Vector3.Angle(normal, Vector3.up);
             Vector3 downhill = Vector3.ProjectOnPlane(Vector3.down, normal);
@@ -230,7 +275,8 @@ namespace AlpineResort.Game
             _position.x = Mathf.Clamp(_position.x, -half, half);
             _position.z = Mathf.Clamp(_position.z, -half, half);
 
-            float terrainHeight = AlpineTerrain.SampleHeight(_position.x, _position.z) + 0.6f / worldToMeters;
+            float terrainHeight = AlpineTerrain.SampleHeight(_position.x, _position.z)
+                + BodyClearanceM / verticalToMeters;
             if (_grounded)
             {
                 _position.y = Mathf.Lerp(_position.y, terrainHeight, 1f - Mathf.Exp(-25f * delta));
@@ -239,7 +285,7 @@ namespace AlpineResort.Game
             }
             else
             {
-                _verticalVelocity -= (9.81f / worldToMeters) * delta;
+                _verticalVelocity -= (9.81f / verticalToMeters) * delta;
                 _position.y += _verticalVelocity * delta;
                 if (_position.y <= terrainHeight)
                 {
@@ -257,9 +303,27 @@ namespace AlpineResort.Game
                 Quaternion.Euler(pitch, _yaw, 0f), 1f - Mathf.Exp(-14f * delta));
 
             SpeedKmh = _speed * 3.6f;
-            Vertical = Mathf.Max(0f, _startHeight - _position.y) * worldToMeters;
+            Vertical = Mathf.Max(0f, _startHeight - _position.y) * verticalToMeters;
             if (SpeedKmh > TopSpeedKmh)
                 TopSpeedKmh = SpeedKmh;
+
+            if (!Finished && _gatePoints.Count > 0)
+            {
+                for (int g = 0; g < _gatePoints.Count; g++)
+                {
+                    if (_gatePassed[g])
+                        continue;
+                    float gx = _gatePoints[g].x - _position.x;
+                    float gz = _gatePoints[g].z - _position.z;
+                    if (gx * gx + gz * gz < 18f * 18f)
+                    {
+                        _gatePassed[g] = true;
+                        GatesPassed++;
+                        if (g < _gateVisuals.Count && _gateVisuals[g] != null)
+                            _gateVisuals[g].SetActive(false);
+                    }
+                }
+            }
 
             if (!Finished && Vertical > 15f)
             {
@@ -270,16 +334,112 @@ namespace AlpineResort.Game
             }
         }
 
+        private void BuildGates(List<Vector3> path)
+        {
+            if (path == null || path.Count < 2)
+                return;
+            float total = 0f;
+            for (int i = 1; i < path.Count; i++)
+                total += new Vector2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z).magnitude;
+            if (total < 10f)
+                return;
+            float[] fractions = { 0.30f, 0.55f, 0.80f };
+            int gate = 0;
+            float walked = 0f;
+            for (int i = 1; i < path.Count && gate < fractions.Length; i++)
+            {
+                float segment = new Vector2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z).magnitude;
+                while (gate < fractions.Length && walked + segment >= total * fractions[gate] && segment > 0.0001f)
+                {
+                    float t = Mathf.Clamp01((total * fractions[gate] - walked) / segment);
+                    Vector3 point = Vector3.Lerp(path[i - 1], path[i], t);
+                    point.y = AlpineTerrain.SampleHeight(point.x, point.z);
+                    _gatePoints.Add(point);
+                    Vector3 tangent = path[i] - path[i - 1];
+                    tangent.y = 0f;
+                    _gateTangents.Add(tangent.sqrMagnitude > 0.0001f ? tangent.normalized : Vector3.forward);
+                    gate++;
+                }
+                walked += segment;
+            }
+        }
+
+        private void CreateGateVisuals()
+        {
+            ClearGateVisuals();
+            if (_gatePoints.Count == 0)
+                return;
+            GameObject root = new GameObject("Ski gates");
+            _gateRoot = root.transform;
+            Material postMaterial = MeshKit.Lit(new Color(0.96f, 0.46f, 0.12f), 0.25f);
+            for (int g = 0; g < _gatePoints.Count; g++)
+            {
+                Vector3 point = _gatePoints[g];
+                Vector3 tangent = _gateTangents[g];
+                Vector3 across = new Vector3(-tangent.z, 0f, tangent.x);
+                GameObject gate = new GameObject("Ski gate " + (g + 1));
+                gate.transform.SetParent(root.transform, false);
+                gate.transform.position = point;
+                MeshBuilder builder = new MeshBuilder();
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector3 local = across * (side * 6.5f);
+                    local.y = AlpineTerrain.SampleHeight(point.x + local.x, point.z + local.z) - point.y;
+                    builder.AddCylinder(local, 0.16f, 2.8f, 8);
+                }
+                builder.AddBox(new Vector3(0f, 2.7f, 0f), new Vector3(13f, 0.26f, 0.26f),
+                    Quaternion.FromToRotation(Vector3.right, across));
+                MeshKit.Create("Gate frame", builder.ToMesh("Ski gate", 5000), postMaterial, gate.transform);
+                _gateVisuals.Add(gate);
+            }
+        }
+
+        private void ClearGateVisuals()
+        {
+            if (_gateRoot != null)
+                Destroy(_gateRoot.gameObject);
+            _gateRoot = null;
+            _gateVisuals.Clear();
+        }
+
+        private void ConfigureTrackSurface()
+        {
+            if (_tracks == null || ResortGame.Instance == null || ResortGame.Instance.Visuals == null)
+                return;
+            _tracks.Configure(ResortGame.Instance.Visuals.SurfaceAt(_position.x, _position.z));
+        }
+
         private static float CurrentWorldToMeters
         {
-            get { return AlpineTerrain.ActiveProfile == MountainProfile.Stratton ? AlpineTerrain.StrattonWorldToMeters : 1f; }
+            get { return AlpineTerrain.HorizontalWorldToMeters; }
+        }
+
+        private static float CurrentVerticalWorldToMeters
+        {
+            get { return AlpineTerrain.VerticalWorldToMeters; }
         }
 
         private void Finish()
         {
             Finished = true;
             Result = "Run complete: " + Mathf.RoundToInt(Vertical) + " m vertical, top speed " +
-                     Mathf.RoundToInt(TopSpeedKmh) + " km/h.";
+                     Mathf.RoundToInt(TopSpeedKmh) + " km/h, time " +
+                     AlpineResort.Sim.ResortSim.FormatSkiTime(ElapsedSeconds) +
+                     (GatesTotal > 0 ? ", gates " + GatesPassed + "/" + GatesTotal : "") + ".";
+        }
+
+        private void SnapCamera()
+        {
+            if (_camera == null)
+                return;
+            Quaternion yawRotation = Quaternion.Euler(0f, _yaw, 0f);
+            Vector3 desired = _body.position - yawRotation * Vector3.forward * 13f + Vector3.up * 5.5f;
+            float ground = AlpineTerrain.SampleHeight(desired.x, desired.z);
+            if (desired.y < ground + 2.5f)
+                desired.y = ground + 2.5f;
+            _camera.transform.position = desired;
+            Vector3 lookAt = _body.position + yawRotation * Vector3.forward * 12f + Vector3.up * 1.4f;
+            _camera.transform.rotation = Quaternion.LookRotation(lookAt - desired, Vector3.up);
         }
 
         private void UpdateCamera(float delta)

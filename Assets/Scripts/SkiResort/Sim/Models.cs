@@ -17,8 +17,10 @@ namespace AlpineResort.Sim
         public bool BoardMeetingPending;
         public int BoardMeetingMonth, BoardGroomingLevel, BoardSnowmakingLevel, BoardLiftLevel, BoardStaffLevel;
         public bool SeasonChallengeServedRun;
+        public bool StaffResearchOfferUsed;
         public Run[] Runs;
         public Lift[] Lifts;
+        public Facility[] Facilities;
         public int[] PreCloseLiftIds, PreCloseRunIds;
         public bool[] PreCloseLiftOpen, PreCloseRunOpen;
         public SnowCannon[] SnowCannons;
@@ -280,6 +282,11 @@ namespace AlpineResort.Sim
 
         // ---- Line engineering ---------------------------------------------
         public LiftTower[] Towers;
+        // Terrain risk along the full lift corridor, filled by the placement survey.
+        // Older saves leave these at zero.
+        public double CorridorRisk;
+        public double CorridorMaxSideSlopeDeg;
+        public double CorridorWidthM;
 
         public LiftSpec Spec
         {
@@ -388,7 +395,12 @@ namespace AlpineResort.Sim
 
         public double DailyUpkeep
         {
-            get { return Spec.Upkeep(LengthM); }
+            get
+            {
+                // Steep corridor terrain needs more retaining and footing upkeep.
+                double corridorSurcharge = 1.0 + MathUtil.Clamp(CorridorRisk, 0.0, 1.0) * 0.25;
+                return Spec.Upkeep(LengthM) * corridorSurcharge;
+            }
         }
 
         public double RepairCost
@@ -430,12 +442,18 @@ namespace AlpineResort.Sim
         public double Steepest30mPitchPercent;
         public double SnowQuality = 94.0;
         public double SnowDepthCm = 95.0;
+        public SnowSurface Surface = SnowSurface.Packed;
+        public int LastGroomedDay = -1;
         public bool IsOpen = true;
         public bool AutoGroom = true;
         public bool AutoClosedForSnow;
         public bool Served;
         public double VisitsYesterday;
         public double LifetimeVisits;
+        // Best player ski run in seconds and top speed in km/h. Zero means no record yet.
+        public double BestSkiSeconds;
+        public double BestSkiTopSpeedKmh;
+        public int BestSkiDay;
 
         /// <summary>0 = bunny slope, 1 = expert. 40 degrees of pitch is the top of the scale.</summary>
         public double Difficulty
@@ -547,6 +565,82 @@ namespace AlpineResort.Sim
         public const double BuildCost = 18000.0;
     }
 
+    /// <summary>Guest-service buildings that can be opened once their research is owned.</summary>
+    public enum FacilityKind
+    {
+        Restaurant,
+        RentalShop,
+        BaseLodge,
+        TerrainPark,
+        Hotel,
+        Spa
+    }
+
+    /// <summary>Shared immutable definition for one guest-service building.</summary>
+    public sealed class FacilitySpec
+    {
+        public readonly FacilityKind Kind;
+        public readonly string Name;
+        public readonly string TechId;
+        public readonly double BuildCost;
+        public readonly double DailyUpkeep;
+        public readonly double RevenuePerGuest;
+        public readonly int StaffRequired;
+        public readonly string Blurb;
+
+        private FacilitySpec(FacilityKind kind, string name, string techId, double buildCost, double dailyUpkeep,
+            double revenuePerGuest, int staffRequired, string blurb)
+        {
+            Kind = kind;
+            Name = name;
+            TechId = techId;
+            BuildCost = buildCost;
+            DailyUpkeep = dailyUpkeep;
+            RevenuePerGuest = revenuePerGuest;
+            StaffRequired = staffRequired;
+            Blurb = blurb;
+        }
+
+        private static readonly FacilitySpec[] Specs =
+        {
+            new FacilitySpec(FacilityKind.Restaurant, "Base Restaurant", "lodge", 140000.0, 420.0, 5.0, 3,
+                "Hot food and a bar beside the slopes. Every guest can stop in for a meal."),
+            new FacilitySpec(FacilityKind.RentalShop, "Rental Shop", "rental", 90000.0, 300.0, 4.0, 2,
+                "Demo skis and boards for guests who travel light."),
+            new FacilitySpec(FacilityKind.BaseLodge, "Base Lodge", "lodge", 190000.0, 520.0, 5.5, 4,
+                "Warm lockers, seating and ticketing under one roof."),
+            new FacilitySpec(FacilityKind.TerrainPark, "Terrain Park", "park", 160000.0, 380.0, 3.5, 2,
+                "Kickers, rails and a boardercross line for younger riders."),
+            new FacilitySpec(FacilityKind.Hotel, "Slope-side Hotel", "hotel", 420000.0, 1100.0, 8.0, 8,
+                "Multi-day guests who stay, eat and ski all weekend."),
+            new FacilitySpec(FacilityKind.Spa, "Alpine Spa", "spa", 300000.0, 850.0, 5.5, 5,
+                "A warm pool and quiet rooms that turn a ski day into a weekend.")
+        };
+
+        public static readonly FacilityKind[] All =
+        {
+            FacilityKind.Restaurant, FacilityKind.RentalShop, FacilityKind.BaseLodge,
+            FacilityKind.TerrainPark, FacilityKind.Hotel, FacilityKind.Spa
+        };
+
+        public static FacilitySpec Get(FacilityKind kind)
+        {
+            int index = (int)kind;
+            return index >= 0 && index < Specs.Length ? Specs[index] : Specs[0];
+        }
+    }
+
+    [Serializable]
+    public sealed class Facility
+    {
+        public int Id;
+        public FacilityKind Kind;
+        public int BuiltDay;
+        public double RevenueYesterday;
+        public double UpkeepYesterday;
+        public double LifetimeRevenue;
+    }
+
     [Serializable]
     public sealed class DayReport
     {
@@ -557,6 +651,8 @@ namespace AlpineResort.Sim
         public double Capacity;
         public double TicketRevenue;
         public double AncillaryRevenue;
+        public double FacilityRevenue;
+        public double FacilityCost;
         public double StaffCost;
         public double LiftCost;
         public double GroomingCost;
@@ -603,12 +699,12 @@ namespace AlpineResort.Sim
 
         public double Revenue
         {
-            get { return TicketRevenue + AncillaryRevenue; }
+            get { return TicketRevenue + AncillaryRevenue + FacilityRevenue; }
         }
 
         public double Expenses
         {
-            get { return StaffCost + LiftCost + GroomingCost + SnowCost + EventCost + MarketingCost + InterestCost; }
+            get { return StaffCost + LiftCost + FacilityCost + GroomingCost + SnowCost + EventCost + MarketingCost + InterestCost; }
         }
     }
 

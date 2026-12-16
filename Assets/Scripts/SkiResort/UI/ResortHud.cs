@@ -841,6 +841,7 @@ namespace AlpineResort.UI
         private void DrawFirstSeasonBriefing(ResortSim sim)
         {
             bool fullMountain = Game != null && Game.Layout == ResortLayoutMode.FullMountain;
+            double liveCapacity = ResortAnalysis.CurrentDailyCapacity(sim);
             GUILayout.BeginVertical(_card);
             GUILayout.BeginHorizontal();
             GUILayout.Label(fullMountain ? "FULL-MOUNTAIN BRIEFING" : "FIRST-SEASON FIELD GUIDE", _h2);
@@ -854,7 +855,7 @@ namespace AlpineResort.UI
                 {
                     GUILayout.Label("The whole named network is open and staffed. Learn the mountain, watch the surface mix, then ski it yourself.", _wrap);
                     GUILayout.Label("✓ Service: " + sim.Lifts.Count + " lifts and " + sim.Runs.Count + " named pistes", _small);
-                    GUILayout.Label((sim.LastCapacity > 0.0 && sim.LastDemand <= sim.LastCapacity ? "✓" : "○") + " Flow: keep lift seats close to guest demand", _small);
+                    GUILayout.Label((liveCapacity > 0.0 && sim.LastDemand <= liveCapacity ? "✓" : "○") + " Flow: keep lift seats close to guest demand", _small);
                     GUILayout.Label("○ Growth: add terrain or upgrade a lift where demand outruns capacity", _small);
                     GUILayout.Label((sim.Reputation >= 65.0 ? "✓" : "○") + " Experience: build reputation to 65", _small);
                     GUILayout.Label("Piste Map shows snow depth and grooming. Surface labels show powder, groomed, packed and ice.", _small);
@@ -866,7 +867,7 @@ namespace AlpineResort.UI
                 {
                     GUILayout.Label("Your opening chair and two pistes are ready. Check the daily report, then invest where it identifies a bottleneck.", _wrap);
                     GUILayout.Label((sim.SkiableRuns >= 2 ? "✓" : "○") + " Service: open lift-served terrain", _small);
-                    GUILayout.Label((sim.LastCapacity > 0.0 && sim.LastDemand <= sim.LastCapacity ? "✓" : "○") + " Flow: keep lift seats close to guest demand", _small);
+                    GUILayout.Label((liveCapacity > 0.0 && sim.LastDemand <= liveCapacity ? "✓" : "○") + " Flow: keep lift seats close to guest demand", _small);
                     GUILayout.Label((sim.Runs.Count >= 3 && sim.SkiableRuns >= 3 ? "✓" : "○") + " Growth: add a trail that your lift can serve", _small);
                     GUILayout.Label((sim.Reputation >= 65.0 ? "✓" : "○") + " Experience: build reputation to 65", _small);
                     GUILayout.Label("Piste Map shows snow depth and auto-grooming. An unserved trail earns no guest visits.", _small);
@@ -961,6 +962,8 @@ namespace AlpineResort.UI
             ResortSim sim = Game.Sim;
             WeatherKind weather = sim.CurrentWeather;
 
+            DrawMountainAnalysis(sim);
+
             if (sim.SeasonsCompleted == 0)
                 DrawFirstSeasonBriefing(sim);
             else
@@ -1000,17 +1003,6 @@ namespace AlpineResort.UI
             GUILayout.EndVertical();
 
             GUILayout.BeginVertical(_card);
-            GUILayout.Label("CAPACITY CHECK", _h2);
-            double utilization = sim.LastCapacity > 0.0 ? sim.LastDemand / sim.LastCapacity : 0.0;
-            string networkAdvice = sim.LastCapacity <= 0.0 ? "Open a lift to move guests onto your served trails."
-                : utilization > 1.0 ? "Demand exceeds lift capacity. A lift upgrade can turn the queue into paid visits."
-                : utilization > 0.82 ? "Busy network. Repair lifts and keep staffing near requirement."
-                : "Capacity headroom " + Mathf.RoundToInt((float)(100.0 - utilization * 100.0)) + "%. Add terrain before adding more seats.";
-            GUILayout.Label(Mathf.RoundToInt((float)sim.LastDemand) + " forecast guests  /  " + Mathf.RoundToInt((float)sim.LastCapacity) + " daily seats", _label);
-            GUILayout.Label(networkAdvice, _wrap);
-            GUILayout.EndVertical();
-
-            GUILayout.BeginVertical(_card);
             GUILayout.Label("PISTE MAP", _h2);
             for (int i = 0; i < sim.Runs.Count; i++)
             {
@@ -1040,6 +1032,7 @@ namespace AlpineResort.UI
                         Game.SetStatus(error, 5f);
                     else
                         Game.SetStatus(sim.Message, 4f);
+                    Game.RefreshMapOverlay();
                 }
                 if (GUILayout.Button(new GUIContent("Auto", "Toggle nightly automatic grooming"), _smallButton, GUILayout.Width(actionW)))
                     run.AutoGroom = !run.AutoGroom;
@@ -1047,6 +1040,7 @@ namespace AlpineResort.UI
                 {
                     if (!run.IsOpen && run.SnowDepthCm < 24.0) Game.SetStatus("This trail needs at least 24 cm of snow before it can open.", 5f);
                     else { run.IsOpen = !run.IsOpen; run.AutoClosedForSnow = false; }
+                    Game.RefreshMapOverlay();
                 }
                 if (GUILayout.Button(new GUIContent("×", "Scrap this trail"), _smallButton, GUILayout.Width(actionW)))
                 {
@@ -1055,6 +1049,7 @@ namespace AlpineResort.UI
                     {
                         Game.Visuals.RemoveRunVisual(run.Id);
                         Game.SelectedRunId = -1;
+                        Game.RefreshMapOverlay();
                         Game.SetStatus(sim.Message, 5f);
                     }
                     else
@@ -1113,12 +1108,14 @@ namespace AlpineResort.UI
                         Game.SetStatus(error, 5f);
                     else
                         Game.SetStatus(sim.Message, 5f);
+                    Game.RefreshMapOverlay();
                 }
                 if (GUILayout.Button(lift.IsOpen ? "Stop" : "Run", _smallButton, GUILayout.Width(54f)))
                 {
                     lift.IsOpen = !lift.IsOpen;
                     sim.RefreshServedRuns();
                     Game.SetStatus(lift.Name + (lift.IsOpen ? " started." : " stopped. Guests will queue elsewhere."), 4f);
+                    Game.RefreshMapOverlay();
                 }
                 if (GUILayout.Button("Scrap", _smallButton, GUILayout.Width(54f)))
                 {
@@ -1128,6 +1125,7 @@ namespace AlpineResort.UI
                         Game.Visuals.RemoveLiftVisual(lift.Id);
                         if (Game.SelectedLiftId == lift.Id)
                             Game.ClearLiftSelection();
+                        Game.RefreshMapOverlay();
                         Game.SetStatus(sim.Message, 5f);
                     }
                     else
@@ -1166,10 +1164,94 @@ namespace AlpineResort.UI
             sim.MarketingSpend = Mathf.Round(GUILayout.HorizontalSlider((float)sim.MarketingSpend, 0f, 8000f, GUILayout.Height(14f)) / 250f) * 250f;
 
             GUILayout.Label("Demand " + Mathf.RoundToInt((float)sim.LastDemand) + " skiers · uphill capacity " +
-                Mathf.RoundToInt((float)sim.LastCapacity), _wrap);
+                Mathf.RoundToInt((float)ResortAnalysis.CurrentDailyCapacity(sim)), _wrap);
             GUILayout.EndVertical();
 
             GUILayout.Label("Press <b>F</b> to ski a run yourself · <b>Space</b> pause · <b>1-4</b> speed · <b>N</b> next day", _wrap);
+        }
+
+        private void DrawMountainAnalysis(ResortSim sim)
+        {
+            GUILayout.BeginVertical(_card);
+            GUILayout.Label("MOUNTAIN ANALYSIS", _h2);
+            GUILayout.Label("Shade the mountain with one map layer, then read the ranked bottlenecks below.", _wrap);
+
+            GUILayout.BeginHorizontal();
+            DrawOverlayButton("COVERAGE", MapOverlay.Snowmaking);
+            DrawOverlayButton("NETWORK", MapOverlay.Network);
+            DrawOverlayButton("GUEST FLOW", MapOverlay.GuestFlow);
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            DrawOverlayButton("SNOW SURFACE", MapOverlay.SnowSurface);
+            DrawOverlayButton("BUILD RISK", MapOverlay.BuildRisk);
+            if (Game.ActiveOverlay != MapOverlay.None && GUILayout.Button("CLEAR", _smallButton, GUILayout.Height(28f)))
+                Game.SetMapOverlay(MapOverlay.None);
+            GUILayout.EndHorizontal();
+            GUILayout.Label(OverlayLegend(Game.ActiveOverlay), _wrap);
+            double dailyCapacity = ResortAnalysis.CurrentDailyCapacity(sim);
+            if (dailyCapacity > 1.0)
+            {
+                double utilization = sim.LastDemand / dailyCapacity;
+                GUILayout.Label("CAPACITY  ·  " + Mathf.RoundToInt((float)sim.LastDemand) + " forecast guests  /  " +
+                    Mathf.RoundToInt((float)dailyCapacity) + " daily seats  ·  " +
+                    Mathf.RoundToInt((float)(utilization * 100.0)) + "% used", _small);
+            }
+
+            List<MountainBottleneck> bottlenecks = ResortAnalysis.FindBottlenecks(sim, 4);
+            GUILayout.Space(4f);
+            GUILayout.Label("BOTTLENECKS", _label);
+            if (bottlenecks.Count == 0)
+            {
+                GUILayout.Label(sim.SeasonComplete
+                    ? "Off-season: bills and loan payments are paused. Reopen when the snow returns."
+                    : "No urgent bottleneck. Network, snow and crew look balanced.", _small);
+            }
+            for (int i = 0; i < bottlenecks.Count; i++)
+            {
+                MountainBottleneck item = bottlenecks[i];
+                GUI.contentColor = BottleneckColor(item.Severity);
+                GUILayout.Label((i + 1).ToString("00") + "  " + item.Title.ToUpperInvariant() + "  ·  " + SeverityWord(item.Severity), _label);
+                GUI.contentColor = Color.white;
+                GUILayout.Label(item.Detail, _wrap);
+                GUILayout.Label(item.Action, _wrap);
+            }
+            GUILayout.EndVertical();
+        }
+
+        private void DrawOverlayButton(string label, MapOverlay overlay)
+        {
+            bool active = Game.ActiveOverlay == overlay;
+            if (GUILayout.Button(active ? "\u25c9 " + label : label, active ? _tabActive : _smallButton, GUILayout.Height(28f)))
+                Game.ToggleMapOverlay(overlay);
+        }
+
+        private static string OverlayLegend(MapOverlay overlay)
+        {
+            switch (overlay)
+            {
+                case MapOverlay.Snowmaking: return "cyan ring = covered  ·  amber ring = no open piste in range";
+                case MapOverlay.Network: return "blue = open lift  ·  green = served trail  ·  amber = no lift  ·  grey = closed";
+                case MapOverlay.GuestFlow: return "trail bright = busier yesterday  ·  lift blue→red = queue wait";
+                case MapOverlay.SnowSurface: return "white = powder  ·  green = groomed  ·  amber = packed  ·  red = ice  ·  grey = closed";
+                case MapOverlay.BuildRisk: return "green = low risk  ·  amber = watch  ·  red = steep, thin cover or weak gear  ·  grey = closed";
+                default: return "No overlay. Pick a layer to shade trails and lifts on the mountain.";
+            }
+        }
+
+        private static string SeverityWord(double severity)
+        {
+            if (severity >= 0.8) return "CRITICAL";
+            if (severity >= 0.58) return "HIGH";
+            if (severity >= 0.38) return "WATCH";
+            return "LOW";
+        }
+
+        private static Color BottleneckColor(double severity)
+        {
+            if (severity >= 0.8) return new Color(1f, 0.48f, 0.40f);
+            if (severity >= 0.58) return new Color(1f, 0.72f, 0.36f);
+            if (severity >= 0.38) return new Color(0.95f, 0.85f, 0.5f);
+            return new Color(0.8f, 0.86f, 0.9f);
         }
 
         private void DrawGuestMoodFeedback(ResortSim sim)
@@ -1288,14 +1370,10 @@ namespace AlpineResort.UI
             }
             if (!snowmakingUnlocked)
                 GUILayout.Label("Research Snowmaking to unlock fan guns. Snow Lances research unlocks the air-water lance. Then place it near an open piste.", _small);
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button(Game.SnowCoverageOverlay ? "HIDE COVERAGE MAP" : "SHOW COVERAGE MAP", _smallButton, GUILayout.Height(28f)))
-                Game.SetSnowCoverageOverlay(!Game.SnowCoverageOverlay);
+            if (GUILayout.Button(Game.ActiveOverlay == MapOverlay.Snowmaking ? "HIDE COVERAGE MAP" : "SHOW COVERAGE MAP", _smallButton, GUILayout.Height(28f)))
+                Game.ToggleMapOverlay(MapOverlay.Snowmaking);
             GUILayout.Label("cyan = covered  ·  amber = no open piste in range", _small);
-            GUILayout.EndHorizontal();
-            if (GUILayout.Button(Game.ResortNetworkOverlay ? "HIDE LIFT + TRAIL NETWORK" : "SHOW LIFT + TRAIL NETWORK", _smallButton, GUILayout.Height(28f)))
-                Game.SetResortNetworkOverlay(!Game.ResortNetworkOverlay);
-            GUILayout.Label("blue = open lift  ·  green = served trail  ·  amber = unserved  ·  grey = closed", _small);
+            GUILayout.Label("Guest flow, snow surface and build risk layers are in the Resort tab.", _small);
             if (sim.SnowCannons.Count > 0)
             {
                 GUILayout.Label("MACHINE SERVICE", _label);
@@ -2333,6 +2411,7 @@ namespace AlpineResort.UI
                         Game.SetStatus(error, 5f);
                     else
                         Game.SetStatus(sim.Message, 5f);
+                    Game.RefreshMapOverlay();
                 }
                 GUILayout.EndHorizontal();
             }

@@ -288,8 +288,9 @@ namespace AlpineResort.Game
         public int GraphicsPreset { get; private set; }
         public float SnowParticleScale { get; private set; } = 1f;
         public bool CinematicLookEnabled { get; private set; } = true;
-        public bool SnowCoverageOverlay { get; private set; }
-        public bool ResortNetworkOverlay { get; private set; }
+        public MapOverlay ActiveOverlay { get; private set; }
+        public bool SnowCoverageOverlay { get { return ActiveOverlay == MapOverlay.Snowmaking; } }
+        public bool ResortNetworkOverlay { get { return ActiveOverlay == MapOverlay.Network; } }
 
         private LineRenderer _previewLine;
         private GameObject _firstMarker;
@@ -347,6 +348,7 @@ namespace AlpineResort.Game
             CinematicLookEnabled = PlayerPrefs.GetInt(CinematicLookKey, 1) != 0;
             AlpineTerrain.ActiveProfile = (MountainProfile)PlayerPrefs.GetInt(PendingMountainKey, (int)MountainProfile.Stratton);
             Sim = new ResortSim(1);
+            DisableLegacyCamera();
             BuildWorld();
             // The menu shows an unscattered terrain unless we plant its forest here.
             // Slot loads scatter once more after the real run corridors are seeded.
@@ -358,6 +360,23 @@ namespace AlpineResort.Game
             ApplyWeatherLook();
             if (!MenuOpen)
                 SetStatus("WASD pan · Shift fast pan · mouse wheel or +/- zoom · right mouse orbit", 8f);
+        }
+
+        private void Start()
+        {
+            // The sample scene still carries the pre-overhaul AlpineTycoon camera.
+            // It writes the main camera every frame, so it must stay off or it fights
+            // OrbitCamera as soon as the resort view starts.
+            DisableLegacyCamera();
+            if (Orbit != null)
+                Orbit.Snap();
+        }
+
+        private void DisableLegacyCamera()
+        {
+            AlpineTycoon legacy = FindAnyObjectByType<AlpineTycoon>();
+            if (legacy != null)
+                legacy.enabled = false;
         }
 
         private void Update()
@@ -619,6 +638,11 @@ namespace AlpineResort.Game
             GameCamera.nearClipPlane = 0.3f;
             GameCamera.farClipPlane = 4000f;
             GameCamera.clearFlags = CameraClearFlags.Skybox;
+            // The legacy AlpineTycoon camera turns these off; restore them for the resort view.
+            GameCamera.allowMSAA = true;
+            GameCamera.allowHDR = true;
+            GameCamera.targetTexture = null;
+            GameCamera.rect = new Rect(0f, 0f, 1f, 1f);
             ConfigurePresentationQuality();
 
             GameObject sunObject = new GameObject("Sun");
@@ -651,8 +675,8 @@ namespace AlpineResort.Game
             Visuals = visualsObject.AddComponent<ResortVisuals>();
             Visuals.Initialize(Terrain);
             Visuals.SetSeasonalState((float)Sim.SeasonalSnowCoverage);
-            if (ResortNetworkOverlay)
-                Visuals.SetResortNetworkOverlay(true, Sim);
+            if (ActiveOverlay != MapOverlay.None)
+                RefreshMapOverlay();
 
             Orbit = GameCamera.GetComponent<OrbitCamera>();
             if (Orbit == null)
@@ -752,16 +776,34 @@ namespace AlpineResort.Game
 
         public void SetSnowCoverageOverlay(bool enabled)
         {
-            SnowCoverageOverlay = enabled;
-            if (Visuals != null && Sim != null)
-                Visuals.SetSnowCoverageOverlay(enabled, Sim);
+            SetMapOverlay(enabled ? MapOverlay.Snowmaking : MapOverlay.None);
         }
 
         public void SetResortNetworkOverlay(bool enabled)
         {
-            ResortNetworkOverlay = enabled;
-            if (Visuals != null && Sim != null)
-                Visuals.SetResortNetworkOverlay(enabled, Sim);
+            SetMapOverlay(enabled ? MapOverlay.Network : MapOverlay.None);
+        }
+
+        /// <summary>Turns one map overlay on, or turns it off when it is already active.</summary>
+        public void ToggleMapOverlay(MapOverlay overlay)
+        {
+            SetMapOverlay(ActiveOverlay == overlay ? MapOverlay.None : overlay);
+        }
+
+        public void SetMapOverlay(MapOverlay overlay)
+        {
+            ActiveOverlay = overlay;
+            RefreshMapOverlay();
+        }
+
+        /// <summary>Redraws the active map overlay from the current simulation state.</summary>
+        public void RefreshMapOverlay()
+        {
+            if (Visuals == null || Sim == null)
+                return;
+            Visuals.SetSnowCoverageOverlay(ActiveOverlay == MapOverlay.Snowmaking, Sim);
+            Visuals.SetResortNetworkOverlay(ActiveOverlay == MapOverlay.Network, Sim);
+            Visuals.SetAnalysisOverlay(ActiveOverlay, Sim);
         }
 
         public void SetCinematicLook(bool enabled)
@@ -2118,8 +2160,7 @@ namespace AlpineResort.Game
                 AwaitingBuildConfirmation = false;
             }
 
-            if (SnowCoverageOverlay && Visuals != null)
-                Visuals.SetSnowCoverageOverlay(true, Sim);
+            RefreshMapOverlay();
             if (Tool != BuildTool.SnowCannon)
                 CancelTool();
         }

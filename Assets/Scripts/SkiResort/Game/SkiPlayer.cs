@@ -80,8 +80,22 @@ namespace AlpineResort.Game
                 return;
             _path = path;
             _bottom = bottom;
-            _position = path[0] + Vector3.up * 0.6f;
-            Vector3 startDirection = path[1] - path[0];
+            // Drop in just below the top terminal: the third-person camera sits 13 units
+            // behind the skier and would otherwise look straight through the station.
+            const float cameraClearance = 22f;
+            int startIndex = 0;
+            float cleared = 0f;
+            for (int i = 1; i < path.Count; i++)
+            {
+                cleared += new Vector2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z).magnitude;
+                startIndex = i;
+                if (cleared >= cameraClearance)
+                    break;
+            }
+            if (startIndex >= path.Count - 1)
+                startIndex = 0;
+            _position = path[startIndex] + Vector3.up * 0.6f;
+            Vector3 startDirection = path[Mathf.Min(startIndex + 1, path.Count - 1)] - path[startIndex];
             startDirection.y = 0f;
             _yaw = startDirection.sqrMagnitude > 0.001f
                 ? Quaternion.LookRotation(startDirection.normalized, Vector3.up).eulerAngles.y
@@ -103,6 +117,7 @@ namespace AlpineResort.Game
             if (_tracks != null)
                 _tracks.Clear();
             ConfigureTrackSurface();
+            SnapCamera();
         }
 
         public void Stop()
@@ -302,6 +317,20 @@ namespace AlpineResort.Game
             Finished = true;
             Result = "Run complete: " + Mathf.RoundToInt(Vertical) + " m vertical, top speed " +
                      Mathf.RoundToInt(TopSpeedKmh) + " km/h.";
+        }
+
+        private void SnapCamera()
+        {
+            if (_camera == null)
+                return;
+            Quaternion yawRotation = Quaternion.Euler(0f, _yaw, 0f);
+            Vector3 desired = _body.position - yawRotation * Vector3.forward * 13f + Vector3.up * 5.5f;
+            float ground = AlpineTerrain.SampleHeight(desired.x, desired.z);
+            if (desired.y < ground + 2.5f)
+                desired.y = ground + 2.5f;
+            _camera.transform.position = desired;
+            Vector3 lookAt = _body.position + yawRotation * Vector3.forward * 12f + Vector3.up * 1.4f;
+            _camera.transform.rotation = Quaternion.LookRotation(lookAt - desired, Vector3.up);
         }
 
         private void UpdateCamera(float delta)

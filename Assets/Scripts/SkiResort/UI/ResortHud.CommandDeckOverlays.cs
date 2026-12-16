@@ -397,7 +397,20 @@ namespace AlpineResort.UI
 
         private void AcceptBoard(string projectId)
         {
-            Game.Sim.AcceptBoardUpgrade(projectId);
+            if (!Game.Sim.AcceptBoardUpgrade(projectId))
+            {
+                Game.SetStatus(Game.Sim.Message, 6f);
+                return;
+            }
+            Game.Sim.RefreshServedRuns();
+            if (Game.Visuals != null)
+            {
+                // SyncResort adds new runs and lifts but not snow cannons.
+                for (int i = 0; i < Game.Sim.SnowCannons.Count; i++)
+                    Game.Visuals.AddSnowCannon(Game.Sim.SnowCannons[i]);
+                Game.Visuals.SyncResort(Game.Sim, false);
+            }
+            Game.RefreshMapOverlay();
             Game.SetStatus(Game.Sim.Message, 6f);
         }
 

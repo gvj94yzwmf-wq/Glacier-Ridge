@@ -91,10 +91,10 @@ namespace AlpineResort.Game
         private Transform _baseRoot;
         private Transform _snowCannonRoot;
         private Transform _snowCoverageRoot;
-        private Material _coverageMaterial;
         private Transform _networkOverlayRoot;
-        private Material _networkOverlayMaterial;
         private bool _networkOverlayEnabled;
+        private Transform _analysisOverlayRoot;
+        private MapOverlay _analysisOverlay = MapOverlay.None;
 
         private readonly Dictionary<int, RunVisual> _runs = new Dictionary<int, RunVisual>();
         private readonly Dictionary<int, LiftVisual> _lifts = new Dictionary<int, LiftVisual>();
@@ -621,17 +621,13 @@ namespace AlpineResort.Game
             GameObject overlay = new GameObject("Snowmaking coverage overlay");
             overlay.transform.SetParent(transform, false);
             _snowCoverageRoot = overlay.transform;
-            if (_coverageMaterial == null)
-                _coverageMaterial = MeshKit.Unlit(Color.white);
             for (int i = 0; i < sim.SnowCannons.Count; i++)
             {
                 SnowCannon cannon = sim.SnowCannons[i];
                 float radius = (float)(cannon.CoverageRangeM > 0.0 ? cannon.CoverageRangeM : 105.0);
                 Run covered = sim.GetSnowGunCoveredRun(cannon);
                 Color coverageColor = covered != null ? new Color(0.35f, 0.88f, 1f, 0.95f) : new Color(1f, 0.62f, 0.28f, 0.95f);
-                LineRenderer ring = CreateCoverageLine("Coverage range " + cannon.Id, 49, 1.25f, _coverageMaterial);
-                ring.startColor = coverageColor;
-                ring.endColor = coverageColor;
+                LineRenderer ring = CreateCoverageLine("Coverage range " + cannon.Id, 49, 1.25f, coverageColor);
                 for (int point = 0; point < 49; point++)
                 {
                     float angle = point / 48f * Mathf.PI * 2f;
@@ -641,9 +637,7 @@ namespace AlpineResort.Game
                 }
                 if (covered != null)
                 {
-                    LineRenderer link = CreateCoverageLine("Served piste " + cannon.Id, 2, 1.8f, _coverageMaterial);
-                    link.startColor = new Color(0.45f, 0.96f, 0.82f, 1f);
-                    link.endColor = link.startColor;
+                    LineRenderer link = CreateCoverageLine("Served piste " + cannon.Id, 2, 1.8f, new Color(0.45f, 0.96f, 0.82f, 1f));
                     float runX = (covered.TopX + covered.BottomX) * 0.5f;
                     float runZ = (covered.TopZ + covered.BottomZ) * 0.5f;
                     link.SetPosition(0, new Vector3(cannon.X, AlpineTerrain.SampleHeight(cannon.X, cannon.Z) + 1.8f, cannon.Z));
@@ -672,8 +666,6 @@ namespace AlpineResort.Game
             GameObject root = new GameObject("Lift and trail network overlay");
             root.transform.SetParent(transform, false);
             _networkOverlayRoot = root.transform;
-            if (_networkOverlayMaterial == null)
-                _networkOverlayMaterial = MeshKit.Unlit(Color.white);
 
             for (int i = 0; i < sim.Runs.Count; i++)
             {
@@ -684,7 +676,7 @@ namespace AlpineResort.Game
                 Color color = !run.IsOpen ? new Color(0.55f, 0.58f, 0.62f, 0.94f)
                     : run.Served ? new Color(0.28f, 0.94f, 0.56f, 0.98f)
                     : new Color(1f, 0.64f, 0.23f, 0.98f);
-                CreateNetworkLine("Trail " + run.Name, visual.Path, run.IsOpen ? 5f : 3.5f, color);
+                CreateNetworkLine("Trail " + run.Name, RaisedPath(visual.Path, 0.75f), run.IsOpen ? 5f : 3.5f, color);
             }
 
             for (int i = 0; i < sim.Lifts.Count; i++)
@@ -699,24 +691,150 @@ namespace AlpineResort.Game
 
         private void CreateNetworkLine(string objectName, List<Vector3> points, float width, Color color)
         {
-            if (points == null || points.Count < 2)
+            CreateOverlayLine(_networkOverlayRoot, objectName, points, width, color);
+        }
+
+        private void CreateOverlayLine(Transform parent, string objectName, List<Vector3> points, float width, Color color)
+        {
+            if (parent == null || points == null || points.Count < 2)
                 return;
             GameObject lineObject = new GameObject(objectName);
-            lineObject.transform.SetParent(_networkOverlayRoot, false);
+            lineObject.transform.SetParent(parent, false);
             LineRenderer line = lineObject.AddComponent<LineRenderer>();
             line.useWorldSpace = true;
             line.positionCount = points.Count;
             line.SetPositions(points.ToArray());
             line.widthMultiplier = width;
-            line.material = _networkOverlayMaterial;
-            line.startColor = color;
-            line.endColor = color;
+            // URP Unlit ignores LineRenderer vertex colours, so tint a shared material instead.
+            line.sharedMaterial = OverlayLineMaterial(color);
             line.numCapVertices = 2;
             line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             line.receiveShadows = false;
         }
 
-        private LineRenderer CreateCoverageLine(string objectName, int pointCount, float width, Material material)
+        /// <summary>Lifts the line clear of the piste ribbon so the overlay colour stays visible.</summary>
+        private static List<Vector3> RaisedPath(List<Vector3> path, float height)
+        {
+            List<Vector3> raised = new List<Vector3>(path.Count);
+            for (int i = 0; i < path.Count; i++)
+                raised.Add(path[i] + Vector3.up * height);
+            return raised;
+        }
+
+        /// <summary>Quantised tint keeps the shared material cache small as daily numbers change.</summary>
+        private static Material OverlayLineMaterial(Color color)
+        {
+            const float steps = 8f;
+            return MeshKit.Unlit(new Color(
+                Mathf.Round(color.r * steps) / steps,
+                Mathf.Round(color.g * steps) / steps,
+                Mathf.Round(color.b * steps) / steps,
+                Mathf.Round(color.a * steps) / steps));
+        }
+
+        /// <summary>Draws the guest flow, snow surface or build risk layer over trails and lifts.</summary>
+        public void SetAnalysisOverlay(MapOverlay overlay, ResortSim sim)
+        {
+            _analysisOverlay = overlay;
+            RebuildAnalysisOverlay(sim);
+        }
+
+        private void RebuildAnalysisOverlay(ResortSim sim)
+        {
+            if (_analysisOverlayRoot != null)
+            {
+                if (Application.isPlaying) Destroy(_analysisOverlayRoot.gameObject);
+                else DestroyImmediate(_analysisOverlayRoot.gameObject);
+                _analysisOverlayRoot = null;
+            }
+            if (sim == null || (_analysisOverlay != MapOverlay.GuestFlow
+                && _analysisOverlay != MapOverlay.SnowSurface && _analysisOverlay != MapOverlay.BuildRisk))
+                return;
+
+            GameObject root = new GameObject("Mountain analysis overlay");
+            root.transform.SetParent(transform, false);
+            _analysisOverlayRoot = root.transform;
+
+            Color closed = new Color(0.46f, 0.5f, 0.56f, 0.85f);
+            double busiestVisits = ResortAnalysis.BusiestRunVisits(sim.Runs);
+            for (int i = 0; i < sim.Runs.Count; i++)
+            {
+                Run run = sim.Runs[i];
+                RunVisual visual;
+                if (!_runs.TryGetValue(run.Id, out visual) || visual.Path == null || visual.Path.Count < 2)
+                    continue;
+                float width = 5f;
+                Color color;
+                if (_analysisOverlay == MapOverlay.SnowSurface)
+                {
+                    color = SurfaceOverlayColor(run);
+                }
+                else if (_analysisOverlay == MapOverlay.GuestFlow)
+                {
+                    double share = run.IsOpen ? ResortAnalysis.RunFlowShare(run, busiestVisits) : 0.0;
+                    color = run.IsOpen
+                        ? Color.Lerp(new Color(0.24f, 0.36f, 0.48f, 0.92f), new Color(0.42f, 0.96f, 0.92f, 1f), (float)share)
+                        : closed;
+                    width = 3.5f + 2.5f * (float)share;
+                }
+                else
+                {
+                    color = run.IsOpen ? RiskOverlayColor(ResortAnalysis.RunBuildRisk(run)) : closed;
+                }
+                CreateOverlayLine(_analysisOverlayRoot, "Trail " + run.Name, RaisedPath(visual.Path, 0.75f), width, color);
+            }
+
+            for (int i = 0; i < sim.Lifts.Count; i++)
+            {
+                Lift lift = sim.Lifts[i];
+                List<Vector3> cable = BuildLiftCable(
+                    new Vector3(lift.BaseX, 0f, lift.BaseZ), new Vector3(lift.TopX, 0f, lift.TopZ), 24);
+                float width = 2.6f;
+                Color color;
+                if (_analysisOverlay == MapOverlay.SnowSurface)
+                {
+                    color = new Color(0.48f, 0.58f, 0.68f, lift.IsOpen ? 0.75f : 0.4f);
+                    width = 1.8f;
+                }
+                else if (_analysisOverlay == MapOverlay.GuestFlow)
+                {
+                    double pressure = lift.IsOpen ? ResortAnalysis.LiftQueuePressure(lift) : 0.0;
+                    color = lift.IsOpen
+                        ? Color.Lerp(new Color(0.36f, 0.84f, 1f, 0.95f), new Color(1f, 0.42f, 0.32f, 1f), (float)pressure)
+                        : closed;
+                    width = 2.4f + 2.2f * (float)pressure;
+                }
+                else
+                {
+                    color = lift.IsOpen ? RiskOverlayColor(ResortAnalysis.LiftRiskScore(lift)) : closed;
+                }
+                CreateOverlayLine(_analysisOverlayRoot, "Lift " + lift.Name, cable, width, color);
+            }
+        }
+
+        private static Color SurfaceOverlayColor(Run run)
+        {
+            if (run == null || !run.IsOpen)
+                return new Color(0.46f, 0.5f, 0.56f, 0.85f);
+            switch (run.Surface)
+            {
+                case SnowSurface.Powder: return new Color(0.98f, 0.99f, 1f, 0.98f);
+                case SnowSurface.Groomed: return new Color(0.3f, 0.93f, 0.72f, 0.98f);
+                case SnowSurface.Packed: return new Color(1f, 0.78f, 0.3f, 0.98f);
+                default: return new Color(1f, 0.36f, 0.34f, 0.98f);
+            }
+        }
+
+        private static Color RiskOverlayColor(double risk)
+        {
+            Color low = new Color(0.32f, 0.9f, 0.55f, 0.98f);
+            Color mid = new Color(1f, 0.72f, 0.26f, 0.98f);
+            Color high = new Color(1f, 0.33f, 0.3f, 0.98f);
+            float value = Mathf.Clamp01((float)risk);
+            return value < 0.5f ? Color.Lerp(low, mid, value * 2f) : Color.Lerp(mid, high, (value - 0.5f) * 2f);
+        }
+
+        private LineRenderer CreateCoverageLine(string objectName, int pointCount, float width, Color color)
         {
             GameObject lineObject = new GameObject(objectName);
             lineObject.transform.SetParent(_snowCoverageRoot, false);
@@ -728,7 +846,7 @@ namespace AlpineResort.Game
             line.numCapVertices = 2;
             line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             line.receiveShadows = false;
-            line.sharedMaterial = material;
+            line.sharedMaterial = OverlayLineMaterial(color);
             return line;
         }
 
@@ -1703,6 +1821,11 @@ namespace AlpineResort.Game
                 _terrain.ScatterTrees(_paths, changedPaths);
             if (_networkOverlayEnabled)
                 RebuildResortNetworkOverlay(sim);
+            if (_analysisOverlay == MapOverlay.GuestFlow || _analysisOverlay == MapOverlay.SnowSurface
+                || _analysisOverlay == MapOverlay.BuildRisk)
+                RebuildAnalysisOverlay(sim);
+            if (_snowCoverageRoot != null)
+                SetSnowCoverageOverlay(true, sim);
         }
 
         private void UpdateRunAppearance(RunVisual visual)

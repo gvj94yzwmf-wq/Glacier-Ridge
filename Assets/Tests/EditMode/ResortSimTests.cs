@@ -44,6 +44,39 @@ namespace AlpineResort.Tests
         }
 
         [Test]
+        public void BoardSnowCannonUpgradeUnlocksSnowmakingAndInstallsMachine()
+        {
+            var sim = NewResort();
+            Assert.That(sim.Tech.SnowmakingUnlocked, Is.False);
+            sim.PrepareBoardMeeting();
+
+            Assert.That(sim.AcceptBoardUpgrade("snow_cannons"), Is.True, sim.Message);
+            Assert.That(sim.SnowCannons.Count, Is.EqualTo(1));
+            Assert.That(sim.SnowCannons[0].Type, Is.EqualTo(SnowGunType.FanGun));
+            Assert.That(sim.Tech.SnowmakingUnlocked, Is.True);
+            Assert.That(sim.BoardMeetingPending, Is.False);
+        }
+
+        [Test]
+        public void BoardSnowCannonUpgradeFallsBackToAnOpenRun()
+        {
+            var sim = new ResortSim(20261202);
+            Assert.That(sim.TryBuildLift(LiftKind.Chair4, 400f, -400f, 400f, -520f,
+                1100, 152, true, out _, out string error), Is.True, error);
+            Assert.That(sim.TryBuildRun(400f, -520f, 400f, -400f, 1120, 152, 22,
+                true, out _, out error), Is.True, error);
+            sim.RefreshServedRuns();
+            sim.PrepareBoardMeeting();
+
+            Assert.That(sim.AcceptBoardUpgrade("snow_cannons"), Is.True, sim.Message);
+            Assert.That(sim.SnowCannons.Count, Is.EqualTo(1));
+            Assert.That(sim.SnowCannons[0].X, Is.EqualTo(400f).Within(0.01f));
+            Assert.That(sim.SnowCannons[0].Z, Is.EqualTo(-460f).Within(0.01f));
+            Assert.That(sim.Tech.SnowmakingUnlocked, Is.True);
+            Assert.That(sim.BoardMeetingPending, Is.False);
+        }
+
+        [Test]
         public void PaidGroomingUpdatesSurfaceAndGroomDay()
         {
             var sim = NewResort();
@@ -184,6 +217,21 @@ namespace AlpineResort.Tests
             Assert.That(error, Does.Contain("Snow Lances"));
             Assert.That(sim.Cash, Is.EqualTo(cashBefore));
             Assert.That(sim.SnowCannons, Is.Empty);
+        }
+
+        [Test]
+        public void PaidFanGunCannotBypassSnowmakingResearch()
+        {
+            var sim = NewResort();
+            double cashBefore = sim.Cash;
+
+            bool built = sim.TryBuildSnowCannon(10f, 180f, SnowGunType.FanGun, false, out _, out string error);
+
+            Assert.That(built, Is.False);
+            Assert.That(error, Does.Contain("Snow Cannons"));
+            Assert.That(sim.Cash, Is.EqualTo(cashBefore));
+            Assert.That(sim.SnowCannons, Is.Empty);
+            Assert.That(sim.Tech.SnowmakingUnlocked, Is.False);
         }
 
         [Test]

@@ -678,23 +678,32 @@ namespace AlpineResort.Sim
         public bool TryBuildSnowCannon(float x, float z, SnowGunType type, bool free, out SnowCannon cannon, out string error)
         {
             cannon = null;
-            SnowGunSpec spec = SnowGunSpec.Get(type);
             if (!CanPlaceSnowCannon(x, z, type, free, out error))
                 return false;
+            cannon = AddSnowCannon(x, z, type, free);
+            return true;
+        }
+
+        private SnowCannon AddSnowCannon(float x, float z, SnowGunType type, bool free)
+        {
+            SnowGunSpec spec = SnowGunSpec.Get(type);
             if (!free)
                 Cash -= spec.BuildCost;
             // Show a small fresh fan immediately; the next overnight grooming pass
             // moves it to the connected run and flattens it into the piste.
-            cannon = new SnowCannon
+            SnowCannon cannon = new SnowCannon
             {
                 Id = _nextSnowCannonId++, X = x, Z = z, Type = type,
                 CoverageRangeM = spec.CoverageRangeM, SnowStockCm = spec.MaxSnowStockCm * 0.12
             };
             SnowCannons.Add(cannon);
-            if (!free) SeasonCannonsBuilt++;
-            if (!free) SeasonInvestment += spec.BuildCost;
+            if (!free)
+            {
+                SeasonCannonsBuilt++;
+                SeasonInvestment += spec.BuildCost;
+            }
             Message = "Installed " + spec.Name.ToLowerInvariant() + " " + cannon.Id + ".";
-            return true;
+            return cannon;
         }
 
         public bool CanPlaceSnowCannon(float x, float z, bool free, out string error)
@@ -713,16 +722,34 @@ namespace AlpineResort.Sim
                     : "Research Snow Cannons first in the Research tab.";
                 return false;
             }
-            if (FindNearestRun(new SnowCannon { X = x, Z = z, Type = type, CoverageRangeM = spec.CoverageRangeM }, null) == null)
-            {
-                error = "Place the " + spec.Name.ToLowerInvariant() + " within " + Math.Round(spec.CoverageRangeM) + " m of an open trail.";
+            if (!CanPlaceSnowCannonAt(x, z, spec, out error))
                 return false;
-            }
             if (!free && Cash < spec.BuildCost)
             {
                 error = "Need " + LoanBook.FormatMoney(spec.BuildCost) + " for a " + spec.Name.ToLowerInvariant() + ".";
                 return false;
             }
+            return true;
+        }
+
+        private bool CanPlaceSnowCannonAt(float x, float z, SnowGunSpec spec, out string error)
+        {
+            error = null;
+            if (FindNearestRun(new SnowCannon { X = x, Z = z, CoverageRangeM = spec.CoverageRangeM }, null) == null)
+            {
+                error = "Place the " + spec.Name.ToLowerInvariant() + " within " + Math.Round(spec.CoverageRangeM) + " m of an open trail.";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>The board funds this machine directly; AcceptBoardUpgrade unlocks Snowmaking after it is placed.</summary>
+        private bool TryInstallBoardSnowCannon(float x, float z, SnowGunType type, out SnowCannon cannon, out string error)
+        {
+            cannon = null;
+            if (!CanPlaceSnowCannonAt(x, z, SnowGunSpec.Get(type), out error))
+                return false;
+            cannon = AddSnowCannon(x, z, type, true);
             return true;
         }
 
@@ -736,6 +763,7 @@ namespace AlpineResort.Sim
                 Cash += Lifts[i].ScrapValue;
                 Message = "Scrapped " + Lifts[i].Name + " for " + LoanBook.FormatMoney(Lifts[i].ScrapValue) + ".";
                 Lifts.RemoveAt(i);
+                UpdateServedRuns();
                 return true;
             }
             error = "Lift not found.";
@@ -752,6 +780,7 @@ namespace AlpineResort.Sim
                 Cash += Runs[i].BuildValue * 0.15;
                 Message = "Closed " + Runs[i].Name + ".";
                 Runs.RemoveAt(i);
+                UpdateServedRuns();
                 return true;
             }
             error = "Run not found.";
@@ -894,14 +923,32 @@ namespace AlpineResort.Sim
                         Message = "Board approved: C-class staff opened " + run.Name + ", a new groomed piste.";
                     break;
                 case "snow_cannons":
-                    accepted = TryBuildSnowCannon(-25f, 55f, SnowGunType.FanGun, true,
-                        out SnowCannon cannon, out error);
-                    if (!accepted)
-                        accepted = TryBuildSnowCannon(-25f, 55f, SnowGunType.Lance, true,
-                            out cannon, out error);
-                    if (accepted)
-                        Message = "Board approved: C-class staff installed a new snowmaking machine.";
-                    break;
+                    {
+                        accepted = TryInstallBoardSnowCannon(-25f, 55f, SnowGunType.FanGun,
+                            out SnowCannon cannon, out error);
+                        // Some layouts have no open run near the fixed board spot; use the middle
+                        // of an open run instead so every mountain can host the funded machine.
+                        for (int i = 0; i < Runs.Count && !accepted; i++)
+                        {
+                            Run openRun = Runs[i];
+                            if (!openRun.IsOpen)
+                                continue;
+                            float cannonX = (float)((openRun.TopX + openRun.BottomX) * 0.5);
+                            float cannonZ = (float)((openRun.TopZ + openRun.BottomZ) * 0.5);
+                            accepted = TryInstallBoardSnowCannon(cannonX, cannonZ, SnowGunType.FanGun,
+                                out cannon, out error);
+                        }
+                        if (accepted)
+                        {
+                            bool snowmakingWasOpen = Tech.SnowmakingUnlocked;
+                            if (!snowmakingWasOpen)
+                                Tech.Unlock("snowmaking");
+                            Message = snowmakingWasOpen
+                                ? "Board approved: C-class staff installed a new snowmaking machine."
+                                : "Board approved: C-class staff opened snowmaking and installed a new fan gun.";
+                        }
+                        break;
+                    }
                 default:
                     return false;
             }

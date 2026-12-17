@@ -145,20 +145,32 @@ namespace AlpineResort.Sim
             return t * t * (3.0 - 2.0 * t);
         }
 
+        /// <summary>Number of days in a calendar month (1 = January, 12 = December).</summary>
+        public static int DaysInMonth(int month)
+        {
+            switch (month)
+            {
+                case 2: return 28;
+                case 4:
+                case 6:
+                case 9:
+                case 11: return 30;
+                default: return 31;
+            }
+        }
+
         /// <summary>Wraps a day index (1 based) into a month and day-of-month for a ski season year.</summary>
         public static void SeasonDate(int day, out int month, out int dayOfMonth)
         {
             // The season starts on December 1st and rolls through the winter.
-            int[] monthDays = { 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30 };
-            int[] monthNumbers = { 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
             int remaining = ((Math.Max(day, 1) - 1) % 365) + 1;
-            int index = 0;
-            while (index < monthDays.Length - 1 && remaining > monthDays[index])
+            int monthNumber = 12;
+            while (remaining > DaysInMonth(monthNumber))
             {
-                remaining -= monthDays[index];
-                index++;
+                remaining -= DaysInMonth(monthNumber);
+                monthNumber = monthNumber == 12 ? 1 : monthNumber + 1;
             }
-            month = monthNumbers[index];
+            month = monthNumber;
             dayOfMonth = remaining;
         }
 

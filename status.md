@@ -10,6 +10,14 @@ Updated: 2026-12-17
 
 Full release notes for all three versions are in `CHANGELOG.md`.
 
+## Unreleased additions
+
+- Seventh guest-service facility: Ice Rink, unlocked by the Ice Rink research node after Alpine Spa. It adds a base-area lot, an ice pad visual, $6.00 revenue per guest, 4 staff and $780/day upkeep.
+- Resort event rotation expanded from 7 to 10 events with Ice carnival, Freestyle jam and Wellness weekend, each with a matching event advice line. Event names, headlines, operating modifiers and advice now come from one event table.
+- Research tree expanded from 22 to 51 nodes across four branches: Mountain 13, Guest 14, Business 15 and Staff 9, with new side lanes and wired effects for snowmaking, melt, lift reliability and energy, guest service and spending, marketing, events, upkeep, cash yield, staffing, wages and satisfaction.
+- Save schema 8 adds the Ice Rink facility kind. Schema 7 (V1.3) saves keep their existing facilities, load without change and re-sign on the next save.
+- EditMode tests: 75 of 75 pass (new tests cover the Ice Rink facility, its JSON restore, the 10-event rotation and effects, the 51-node research tree structure and effects, and lift energy scaling).
+
 ## Completed
 
 - Closed-season days continue the calendar and weather while suspending daily operating bills and debt accrual.
@@ -69,4 +77,4 @@ Full release notes for all three versions are in `CHANGELOG.md`.
 
 ## Next work
 
-The remaining player-facing chapter features are validated in a fresh player build at three window sizes, and the simulation internals (clock, spatial index, commands, facilities, corridor, flow and audio buffers) are covered by the 66 EditMode tests. Before a public release, confirm the remaining chapter scope matches the full manual text if that text is supplied (the manual text is not stored in this repository), check real speaker output, and run a manual Unity editor walkthrough. The product name stays `My project` so existing saves keep their location.
+The remaining player-facing chapter features are validated in a fresh player build at three window sizes, and the simulation internals (clock, spatial index, commands, facilities, corridor, flow and audio buffers) are covered by the 75 EditMode tests. Before a public release, confirm the remaining chapter scope matches the full manual text if that text is supplied (the manual text is not stored in this repository), check real speaker output, and run a manual Unity editor walkthrough. The product name stays `My project` so existing saves keep their location.

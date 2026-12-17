@@ -159,6 +159,21 @@ namespace AlpineResort.Tests
         }
 
         [Test]
+        public void TechLiftUpgradesScaleDailyEnergyCost()
+        {
+            Lift normal = NewLift();
+            Lift efficient = NewLift();
+            LiftOperationsResult normalResult = LiftEngineering.PrepareDay(normal, 2, 5.0,
+                1.0, 0.0, 8.0, true, null);
+            LiftOperationsResult efficientResult = LiftEngineering.PrepareDay(efficient, 2, 5.0,
+                1.0, 0.0, 8.0, true, null, 1.0, 0.75, 0.88);
+
+            Assert.That(efficientResult.EnergyCost, Is.EqualTo(normalResult.EnergyCost * 0.88).Within(0.01));
+            Assert.That(efficient.EnergyCostYesterday, Is.EqualTo(normal.EnergyCostYesterday * 0.88).Within(0.01));
+            Assert.That(efficient.EnergyKwhYesterday, Is.EqualTo(normal.EnergyKwhYesterday).Within(0.01));
+        }
+
+        [Test]
         public void RecordTrafficCalculatesQueueAndWaitFromRemainingCapacity()
         {
             Lift lift = NewLift();

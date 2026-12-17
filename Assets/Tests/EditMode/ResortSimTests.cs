@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using AlpineResort.Sim;
 
@@ -118,6 +119,270 @@ namespace AlpineResort.Tests
             Assert.That(sim.Last.EventName, Is.Not.Empty);
             Assert.That(sim.Last.EventEffect, Is.Not.Empty);
             Assert.That(sim.Last.EventAdvice, Is.Not.Empty);
+        }
+
+        [Test]
+        public void EventRotationIncludesTenDistinctEventsAndWraps()
+        {
+            string[] names = new string[ResortSim.EventRotationCount];
+            for (int i = 0; i < names.Length; i++)
+                names[i] = ResortSim.EventNameForIndex(i);
+
+            Assert.That(ResortSim.EventRotationCount, Is.EqualTo(10));
+            CollectionAssert.AllItemsAreUnique(names);
+            Assert.That(ResortSim.EventNameForIndex(7), Is.EqualTo("Ice carnival"));
+            Assert.That(ResortSim.EventNameForIndex(8), Is.EqualTo("Freestyle jam"));
+            Assert.That(ResortSim.EventNameForIndex(9), Is.EqualTo("Wellness weekend"));
+            Assert.That(ResortSim.EventNameForIndex(10), Is.EqualTo(ResortSim.EventNameForIndex(0)));
+            Assert.That(ResortSim.EventNameForIndex(-1), Is.EqualTo(ResortSim.EventNameForIndex(9)));
+
+            string name;
+            double demand, capacity, cost, revenue;
+            ResortSim.DescribeEvent(7, 80.0, out name, out demand, out capacity, out cost, out revenue);
+            Assert.That(name, Is.EqualTo("Ice carnival · family evening"));
+            Assert.That(demand, Is.EqualTo(1.16).Within(0.0001));
+            Assert.That(capacity, Is.EqualTo(1.0).Within(0.0001));
+            Assert.That(revenue, Is.EqualTo(5200.0).Within(0.01));
+            Assert.That(cost, Is.EqualTo(0.0).Within(0.01));
+
+            ResortSim.DescribeEvent(8, 80.0, out name, out demand, out capacity, out cost, out revenue);
+            Assert.That(name, Does.StartWith("Freestyle jam"));
+            Assert.That(demand, Is.EqualTo(1.20).Within(0.0001));
+            Assert.That(cost, Is.EqualTo(3200.0).Within(0.01));
+            Assert.That(revenue, Is.EqualTo(0.0).Within(0.01));
+
+            ResortSim.DescribeEvent(9, 80.0, out name, out demand, out capacity, out cost, out revenue);
+            Assert.That(name, Does.StartWith("Wellness weekend"));
+            Assert.That(demand, Is.EqualTo(1.12).Within(0.0001));
+            Assert.That(revenue, Is.EqualTo(4200.0).Within(0.01));
+            Assert.That(cost, Is.EqualTo(0.0).Within(0.01));
+
+            ResortSim.DescribeEvent(1, 40.0, out name, out demand, out capacity, out cost, out revenue);
+            Assert.That(demand, Is.EqualTo(1.08).Within(0.0001));
+            ResortSim.DescribeEvent(1, 80.0, out name, out demand, out capacity, out cost, out revenue);
+            Assert.That(demand, Is.EqualTo(1.30).Within(0.0001));
+        }
+
+        [Test]
+        public void ResearchTreeHasCompleteValidNodesInEveryBranch()
+        {
+            var tech = new TechTree();
+            Assert.That(tech.Nodes.Count, Is.EqualTo(51));
+            var ids = new HashSet<string>();
+            var names = new HashSet<string>();
+            var branchCounts = new Dictionary<string, int>();
+            for (int i = 0; i < tech.Nodes.Count; i++)
+            {
+                TechNode node = tech.Nodes[i];
+                Assert.That(node.Id, Is.Not.Empty);
+                Assert.That(node.Name, Is.Not.Empty);
+                Assert.That(node.Blurb, Is.Not.Empty);
+                Assert.That(node.Cost, Is.GreaterThan(0.0));
+                Assert.That(node.Days, Is.GreaterThan(0));
+                Assert.That(node.Row, Is.GreaterThanOrEqualTo(0));
+                Assert.That(node.Column, Is.GreaterThanOrEqualTo(-1));
+                Assert.That(node.Column, Is.LessThanOrEqualTo(1));
+                Assert.That(ids.Add(node.Id), Is.True, "Duplicate id " + node.Id);
+                Assert.That(names.Add(node.Name), Is.True, "Duplicate name " + node.Name);
+                int count;
+                branchCounts.TryGetValue(node.Branch, out count);
+                branchCounts[node.Branch] = count + 1;
+                for (int r = 0; r < node.Requires.Length; r++)
+                {
+                    TechNode parent = tech.Find(node.Requires[r]);
+                    Assert.That(parent, Is.Not.Null, node.Id + " requires missing " + node.Requires[r]);
+                    Assert.That(parent.Branch, Is.EqualTo(node.Branch), node.Id + " crosses branches");
+                    Assert.That(parent.Row, Is.LessThan(node.Row), node.Id + " prerequisite row");
+                }
+            }
+            Assert.That(branchCounts["Mountain"], Is.EqualTo(13));
+            Assert.That(branchCounts["Guest"], Is.EqualTo(14));
+            Assert.That(branchCounts["Business"], Is.EqualTo(15));
+            Assert.That(branchCounts["Staff"], Is.EqualTo(9));
+            Assert.That(ids.Count, Is.EqualTo(tech.Nodes.Count));
+        }
+
+        [Test]
+        public void NewResearchEffectsMapToTheirPromisedBonuses()
+        {
+            var tech = new TechTree();
+            tech.Unlock("marketing");
+            Assert.That(tech.MarketingEfficiency, Is.EqualTo(1.45).Within(0.001));
+            tech.Unlock("marketing_analytics");
+            Assert.That(tech.MarketingEfficiency, Is.EqualTo(1.45 * 1.15).Within(0.001));
+            tech.Unlock("viral_campaigns");
+            Assert.That(tech.MarketingEfficiency, Is.EqualTo(1.45 * 1.15 * 1.10).Within(0.001));
+            Assert.That(tech.MarketingCap, Is.EqualTo(2.6).Within(0.001));
+            tech.Unlock("corporate_partners");
+            Assert.That(tech.EventRevenueMultiplier, Is.EqualTo(1.25).Within(0.001));
+            Assert.That(tech.EventCostMultiplier, Is.EqualTo(0.85).Within(0.001));
+            tech.Unlock("global_events");
+            Assert.That(tech.EventRevenueMultiplier, Is.EqualTo(1.875).Within(0.001));
+            tech.Unlock("reserve_fund");
+            Assert.That(tech.CashYieldRate, Is.EqualTo(0.04).Within(0.0001));
+            tech.Unlock("asset_finance");
+            Assert.That(tech.UpkeepMultiplier, Is.EqualTo(0.9).Within(0.0001));
+            var data = new TechTree();
+            data.Unlock("data_platform");
+            Assert.That(data.MarketingEfficiency, Is.EqualTo(1.10).Within(0.001));
+            Assert.That(data.SatisfactionBonus, Is.EqualTo(2.0).Within(0.0001));
+            var app = new TechTree();
+            app.Unlock("resort_app");
+            Assert.That(app.AncillaryPerGuest, Is.EqualTo(21.0).Within(0.01));
+            Assert.That(app.AppealMultiplier, Is.EqualTo(1.04).Within(0.0001));
+            var membership = new TechTree();
+            membership.Unlock("membership_passes");
+            Assert.That(membership.AncillaryPerGuest, Is.EqualTo(22.0).Within(0.01));
+            Assert.That(membership.AppealMultiplier, Is.EqualTo(1.03).Within(0.0001));
+            var globalEvents = new TechTree();
+            globalEvents.Unlock("global_events");
+            Assert.That(globalEvents.EventRevenueMultiplier, Is.EqualTo(1.5).Within(0.001));
+            Assert.That(globalEvents.AppealMultiplier, Is.EqualTo(1.05).Within(0.0001));
+
+            var mountain = new TechTree();
+            mountain.Unlock("snowmaking");
+            mountain.Unlock("high_pressure_fans");
+            mountain.Unlock("snow_quality");
+            mountain.Unlock("snow_automation");
+            Assert.That(mountain.SnowmakingQualityGain, Is.EqualTo(32.0).Within(0.01));
+            Assert.That(mountain.SnowmakingCostMultiplier, Is.EqualTo(1.0).Within(0.001));
+            Assert.That(mountain.SnowmakingMaxTemperature, Is.EqualTo(-1.0).Within(0.001));
+            mountain.Unlock("snow_pumps");
+            Assert.That(mountain.SnowmakingWaterRefillMultiplier, Is.EqualTo(1.4).Within(0.001));
+            mountain.Unlock("snow_fences");
+            Assert.That(mountain.SnowMeltMultiplier, Is.EqualTo(0.8).Within(0.001));
+            mountain.Unlock("maintenance_crew");
+            mountain.Unlock("safety_audit");
+            mountain.Unlock("lift_automation");
+            Assert.That(mountain.BreakdownRiskMultiplier, Is.EqualTo(0.8 * 0.65).Within(0.001));
+            Assert.That(mountain.EmergencyCostMultiplier, Is.EqualTo(0.75).Within(0.001));
+            Assert.That(mountain.LiftEnergyCostMultiplier, Is.EqualTo(0.88).Within(0.001));
+
+            var guest = new TechTree();
+            guest.Unlock("learn_to_ski");
+            guest.Unlock("kids_zone");
+            guest.Unlock("family_pass");
+            Assert.That(guest.BeginnerServiceBonus, Is.EqualTo(0.06).Within(0.0001));
+            Assert.That(guest.FamilyServiceBonus, Is.EqualTo(0.11).Within(0.0001));
+            guest.Unlock("ice_show");
+            guest.Unlock("first_tracks");
+            guest.Unlock("village_shuttle");
+            Assert.That(guest.AppealMultiplier, Is.EqualTo(1.13).Within(0.0001));
+            Assert.That(guest.AncillaryPerGuest, Is.EqualTo(31.0).Within(0.01));
+            guest.Unlock("loyalty_club");
+            Assert.That(guest.ReputationGainMultiplier, Is.EqualTo(1.08).Within(0.0001));
+
+            var staff = new TechTree();
+            staff.Unlock("staff_training");
+            staff.Unlock("staff_retention");
+            Assert.That(staff.StaffEfficiencyBonus, Is.EqualTo(0.14).Within(0.0001));
+            staff.Unlock("staff_housing");
+            staff.Unlock("staff_benefits");
+            Assert.That(staff.StaffWageMultiplier, Is.EqualTo(0.90 * 0.94).Within(0.0001));
+            staff.Unlock("ops_manager");
+            Assert.That(staff.RequiredStaffDiscount, Is.EqualTo(2));
+            staff.Unlock("service_training");
+            staff.Unlock("safety_audit");
+            Assert.That(staff.SatisfactionBonus, Is.EqualTo(3.0).Within(0.0001));
+
+            var satisfaction = new TechTree();
+            satisfaction.Unlock("first_tracks");
+            satisfaction.Unlock("data_platform");
+            satisfaction.Unlock("service_training");
+            satisfaction.Unlock("safety_audit");
+            satisfaction.Unlock("staff_benefits");
+            Assert.That(satisfaction.SatisfactionBonus, Is.EqualTo(7.0).Within(0.0001));
+            var auditOnly = new TechTree();
+            auditOnly.Unlock("safety_audit");
+            Assert.That(auditOnly.SatisfactionBonus, Is.EqualTo(0.0).Within(0.0001));
+
+            var operations = NewResort();
+            int requiredBefore = operations.RequiredStaff;
+            operations.Tech.Unlock("ops_manager");
+            Assert.That(operations.RequiredStaff, Is.EqualTo(requiredBefore - 2));
+            double fleetPower = operations.LiftFleetOverview.EnergyCostPerDay;
+            operations.Tech.Unlock("lift_automation");
+            Assert.That(operations.LiftFleetOverview.EnergyCostPerDay, Is.EqualTo(fleetPower * 0.88).Within(0.01));
+        }
+
+        [Test]
+        public void NewResearchEffectsChangeDailyOperations()
+        {
+            ResortSim baseline = NewResort();
+            baseline.Tech.Unlock("rental");
+            Assert.That(baseline.TryBuildFacility(FacilityKind.RentalShop, out _, out string error), Is.True, error);
+            ResortSim upgraded = NewResort();
+            upgraded.Tech.Unlock("rental");
+            Assert.That(upgraded.TryBuildFacility(FacilityKind.RentalShop, out _, out error), Is.True, error);
+            upgraded.Tech.Unlock("asset_finance");
+            upgraded.Tech.Unlock("staff_housing");
+            upgraded.Tech.Unlock("service_training");
+            upgraded.Tech.Unlock("snow_pumps");
+            Assert.That(upgraded.DailyFixedCosts, Is.LessThan(baseline.DailyFixedCosts));
+
+            baseline.SnowmakingWaterM3 = 0.0;
+            upgraded.SnowmakingWaterM3 = 0.0;
+            baseline.Tick();
+            upgraded.Tick();
+            Assert.That(baseline.SnowmakingWaterM3, Is.EqualTo(95.0).Within(0.01));
+            Assert.That(upgraded.SnowmakingWaterM3, Is.EqualTo(95.0 * 1.4).Within(0.01));
+            Assert.That(upgraded.Last.FacilityCost, Is.LessThan(baseline.Last.FacilityCost));
+            Assert.That(upgraded.Last.StaffCost, Is.LessThan(baseline.Last.StaffCost));
+        }
+
+        [Test]
+        public void PartnerResearchScalesEventIncomeAndCost()
+        {
+            var baseEvent = NewResort();
+            baseEvent.CalendarDay = 215;
+            baseEvent.Tick();
+            Assert.That(baseEvent.Last.EventRevenue, Is.EqualTo(5200.0).Within(0.01));
+            var partnerEvent = NewResort();
+            partnerEvent.Tech.Unlock("corporate_partners");
+            partnerEvent.CalendarDay = 215;
+            partnerEvent.Tick();
+            Assert.That(partnerEvent.Last.EventRevenue, Is.EqualTo(5200.0 * 1.25).Within(0.01));
+
+            var baseRace = NewResort();
+            baseRace.CalendarDay = 80;
+            baseRace.Tick();
+            Assert.That(baseRace.Last.EventCost, Is.EqualTo(4200.0).Within(0.01));
+            var partnerRace = NewResort();
+            partnerRace.Tech.Unlock("corporate_partners");
+            partnerRace.CalendarDay = 80;
+            partnerRace.Tick();
+            Assert.That(partnerRace.Last.EventCost, Is.EqualTo(4200.0 * 0.85).Within(0.01));
+        }
+
+        [Test]
+        public void NewScheduledEventsApplyEffectsAndAdvice()
+        {
+            var sim = NewResort();
+            sim.CalendarDay = 215;
+            sim.Tick();
+            Assert.That(sim.Last.EventName, Does.StartWith("Ice carnival"));
+            Assert.That(sim.Last.EventEffect, Does.Contain("sponsor income"));
+            Assert.That(sim.Last.EventAdvice, Does.Contain("Sponsor income"));
+            Assert.That(sim.Last.EventDemandChange, Is.EqualTo(16.0).Within(0.1));
+            Assert.That(sim.Last.EventRevenue, Is.EqualTo(5200.0).Within(0.01));
+
+            sim = NewResort();
+            sim.CalendarDay = 242;
+            sim.Tick();
+            Assert.That(sim.Last.EventName, Does.StartWith("Freestyle jam"));
+            Assert.That(sim.Last.EventEffect, Does.Contain("event cost"));
+            Assert.That(sim.Last.EventAdvice, Is.Not.Empty);
+            Assert.That(sim.Last.EventCost, Is.EqualTo(3200.0).Within(0.01));
+            Assert.That(sim.Last.EventDemandChange, Is.EqualTo(20.0).Within(0.1));
+
+            sim = NewResort();
+            sim.CalendarDay = 269;
+            sim.Tick();
+            Assert.That(sim.Last.EventName, Does.StartWith("Wellness weekend"));
+            Assert.That(sim.Last.EventEffect, Does.Contain("sponsor income"));
+            Assert.That(sim.Last.EventAdvice, Does.Contain("sponsor income"));
+            Assert.That(sim.Last.EventRevenue, Is.EqualTo(4200.0).Within(0.01));
+            Assert.That(sim.Last.EventDemandChange, Is.EqualTo(12.0).Within(0.1));
         }
 
         [Test]

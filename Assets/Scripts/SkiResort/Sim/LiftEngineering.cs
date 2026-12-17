@@ -180,7 +180,8 @@ namespace AlpineResort.Sim
         /// Traffic is recorded later, once the day's guest demand is known.
         /// </summary>
         public static LiftOperationsResult PrepareDay(Lift lift, int day, double windKph, double staffingRatio,
-            double techThroughputBonus, double openHours, bool operating, Rng rng)
+            double techThroughputBonus, double openHours, bool operating, Rng rng,
+            double breakdownRiskMultiplier = 1.0, double emergencyCostMultiplier = 1.0, double energyCostMultiplier = 1.0)
         {
             LiftOperationsResult result = new LiftOperationsResult();
             if (lift == null)
@@ -234,12 +235,14 @@ namespace AlpineResort.Sim
             double failureChance = Math.Min(0.06, risk * 0.038) + (lift.ServiceDue ? 0.004 : 0.0);
             if (spec.Drive == LiftDriveType.Detachable || spec.Drive == LiftDriveType.Gondola)
                 failureChance *= 1.18;
+            failureChance *= MathUtil.Clamp(breakdownRiskMultiplier, 0.05, 1.0);
             if (rng != null && rng.Chance((float)failureChance))
             {
                 breakdown = true;
                 double lostHours = Math.Min(hours * 0.7, 2.2 + risk * 2.5);
                 result.DowntimeMinutes = lostHours * 60.0;
-                result.EmergencyCost = Math.Round(spec.BuildCost(lift.LengthM) * (0.012 + risk * 0.018) + 1800.0);
+                result.EmergencyCost = Math.Round((spec.BuildCost(lift.LengthM) * (0.012 + risk * 0.018) + 1800.0) *
+                    Math.Max(0.0, emergencyCostMultiplier));
                 result.Breakdown = true;
                 lift.BreakdownsLifetime++;
                 lift.EmergencyRepairs++;
@@ -304,7 +307,7 @@ namespace AlpineResort.Sim
 
             double poweredHours = hours * 0.86 + (derated ? 0.15 : 0.0);
             lift.EnergyKwhYesterday = lift.PowerDrawKw * poweredHours;
-            lift.EnergyCostYesterday = lift.EnergyKwhYesterday * ElectricityDollarsPerKwh;
+            lift.EnergyCostYesterday = lift.EnergyKwhYesterday * ElectricityDollarsPerKwh * Math.Max(0.0, energyCostMultiplier);
             lift.UptimeMinutes = hours * 60.0;
             lift.DowntimeMinutes = Math.Max(0.0, openHours * 60.0 - lift.UptimeMinutes);
 
@@ -656,7 +659,7 @@ namespace AlpineResort.Sim
 
         /// <summary>Fleet-level totals and bottleneck advice for the Resort tab.</summary>
         public static LiftFleetReport BuildFleetReport(IList<Lift> lifts, double staffingRatio,
-            double techThroughputBonus, double openHours, double windKph)
+            double techThroughputBonus, double openHours, double windKph, double energyCostMultiplier = 1.0)
         {
             LiftFleetReport report = new LiftFleetReport();
             if (lifts == null || lifts.Count == 0)
@@ -683,7 +686,7 @@ namespace AlpineResort.Sim
                 capacity += current;
                 design += lift.Spec.RidersPerHour * lift.Spec.LoadFactor;
                 condition += lift.MechanicalCondition;
-                energy += lift.EnergyCostPerDay;
+                energy += lift.EnergyCostPerDay * Math.Max(0.0, energyCostMultiplier);
                 towers += lift.TowerCount;
                 carriers += lift.CarriersOnLine;
                 breakdowns += lift.BreakdownsLifetime;

@@ -1,5 +1,19 @@
 # Glacier Ridge changelog
 
+## Unreleased — Mini content update
+
+Save schema moves to 8 for the new facility kind. Schema 7 (V1.3) saves load with their facilities and re-sign on the next save; older builds reject schema 8 saves instead of misreading the new building.
+
+### New
+
+- Seventh guest-service facility: Ice Rink. It needs a new Ice Rink research node in the Guest tree (after Alpine Spa), costs $340,000, adds $6.00 per guest, needs 4 staff and costs $780/day upkeep. It has its own base-area lot and an ice pad visual.
+- Three new resort events join the rotation, now 10 events: Ice carnival (demand +16%, $5,200 sponsor income), Freestyle jam (demand +20%, $3,200 event cost) and Wellness weekend (demand +12%, $4,200 income). Each has a matching event advice line.
+- Research tree expanded from 22 to 51 nodes in the same four branches: Mountain 13, Guest 14, Business 15 and Staff 9. New side lanes add Water Pumps, Snow Fences, Ice Crystal Lab, Automated Snow Plant, Lift Command Center, Ice Show Nights, Learn-to-Ski Program, Kids Snow Zone, Family Season Pass, Guest Loyalty Club, First Tracks Club, Village Shuttle, Asset Finance, Reserve Fund, Marketing Analytics, Viral Campaigns, Corporate Partners, Resort App, Membership Passes, Guest Data Platform, Global Event Series, Staff Training, Staff Housing, Operations Manager, Service Training, Staff Retention, Maintenance Crew, Safety Audit and Staff Benefits. Every node has a wired effect on snowmaking, melt, lift reliability or energy, guest service and spending, marketing, events, upkeep, cash yield, staffing, wages or satisfaction.
+
+### Checks
+
+- EditMode tests: 75 of 75 pass in Unity 6000.6.4f1, 0 compile errors.
+
 ## V1.3 — Seven-chapter update (2026-12-17)
 
 Feature release after V1.2.1. The save format moves to schema 7. Existing V1.2.1 and schema 6 saves load as before and re-sign on the next save.

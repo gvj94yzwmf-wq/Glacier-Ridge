@@ -569,7 +569,8 @@ namespace AlpineResort.Sim
         BaseLodge,
         TerrainPark,
         Hotel,
-        Spa
+        Spa,
+        IceRink
     }
 
     /// <summary>Shared immutable definition for one guest-service building.</summary>
@@ -610,13 +611,15 @@ namespace AlpineResort.Sim
             new FacilitySpec(FacilityKind.Hotel, "Slope-side Hotel", "hotel", 420000.0, 1100.0, 8.0, 8,
                 "Multi-day guests who stay, eat and ski all weekend."),
             new FacilitySpec(FacilityKind.Spa, "Alpine Spa", "spa", 300000.0, 850.0, 5.5, 5,
-                "A warm pool and quiet rooms that turn a ski day into a weekend.")
+                "A warm pool and quiet rooms that turn a ski day into a weekend."),
+            new FacilitySpec(FacilityKind.IceRink, "Ice Rink", "ice_rink", 340000.0, 780.0, 6.0, 4,
+                "A floodlit outdoor rink and warm hut give families a reason to stay after the lifts close.")
         };
 
         public static readonly FacilityKind[] All =
         {
             FacilityKind.Restaurant, FacilityKind.RentalShop, FacilityKind.BaseLodge,
-            FacilityKind.TerrainPark, FacilityKind.Hotel, FacilityKind.Spa
+            FacilityKind.TerrainPark, FacilityKind.Hotel, FacilityKind.Spa, FacilityKind.IceRink
         };
 
         public static FacilitySpec Get(FacilityKind kind)

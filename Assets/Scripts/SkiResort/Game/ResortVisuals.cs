@@ -1871,7 +1871,8 @@ namespace AlpineResort.Game
             Vector3[] lots =
             {
                 new Vector3(78f, 0f, 172f), new Vector3(96f, 0f, 190f), new Vector3(-80f, 0f, 188f),
-                new Vector3(82f, 0f, 216f), new Vector3(-94f, 0f, 206f), new Vector3(104f, 0f, 172f)
+                new Vector3(82f, 0f, 216f), new Vector3(-94f, 0f, 206f), new Vector3(104f, 0f, 172f),
+                new Vector3(-62f, 0f, 224f)
             };
             Vector3 lot = lots[Mathf.Abs((int)facility.Kind) % lots.Length];
             float shift = AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb ? 86f : 0f;
@@ -1888,6 +1889,7 @@ namespace AlpineResort.Game
                 case FacilityKind.BaseLodge: width = 12f; height = 5.2f; depth = 8f; wall = new Color(0.45f, 0.28f, 0.16f); break;
                 case FacilityKind.TerrainPark: width = 8f; height = 2.6f; depth = 6f; wall = new Color(0.78f, 0.36f, 0.2f); break;
                 case FacilityKind.Hotel: width = 13f; height = 8.5f; depth = 9f; wall = new Color(0.62f, 0.55f, 0.48f); break;
+                case FacilityKind.IceRink: width = 11f; height = 4.2f; depth = 8.5f; wall = new Color(0.4f, 0.62f, 0.8f); break;
                 default: width = 10f; height = 4.8f; depth = 8f; wall = new Color(0.48f, 0.55f, 0.58f); break;
             }
 
@@ -1906,6 +1908,13 @@ namespace AlpineResort.Game
             trim.AddBox(new Vector3(0f, height * 0.62f, depth * 0.5f + 0.06f), new Vector3(width * 0.72f, 0.9f, 0.12f));
             trim.AddBox(new Vector3(width * 0.5f + 0.06f, height * 0.6f, 0f), new Vector3(0.12f, 0.8f, depth * 0.66f));
             MeshKit.Create("Sign", trim.ToMesh(spec.Name + " sign", 6000), MeshKit.Lit(new Color(0.96f, 0.68f, 0.25f), 0.3f), root.transform);
+            if (facility.Kind == FacilityKind.IceRink)
+            {
+                MeshBuilder rink = new MeshBuilder();
+                rink.AddBox(new Vector3(0f, 0.14f, depth * 0.5f + 4.4f), new Vector3(width * 0.86f, 0.2f, 7f));
+                MeshKit.Create("Rink ice", rink.ToMesh(spec.Name + " rink ice", 6000),
+                    MeshKit.Lit(new Color(0.55f, 0.78f, 0.92f), 0.35f), root.transform);
+            }
             _facilities[facility.Id] = root;
         }
 

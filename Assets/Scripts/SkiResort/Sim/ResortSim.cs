@@ -49,6 +49,10 @@ namespace AlpineResort.Sim
         public double SnowmakingWaterM3 = 2600.0;
         public double SnowmakingWaterCapacityM3 = 3600.0;
         public const double SnowmakingWaterRefillPerDayM3 = 95.0;
+        public double DailyWaterRefillM3
+        {
+            get { return SnowmakingWaterRefillPerDayM3 * Tech.SnowmakingWaterRefillMultiplier; }
+        }
         public double SnowmakingWaterUsedTodayM3;
         public double SnowmakingProducedTodayCm;
         public int SnowmakingMachinesOperatingToday;
@@ -85,7 +89,7 @@ namespace AlpineResort.Sim
                 int daysUntil = 27 - (SeasonDay % 27);
                 if (daysUntil == 0) daysUntil = 27;
                 int eventIndex = (SeasonDay + daysUntil) / 27;
-                return daysUntil <= 4 && !SeasonComplete ? EventNameForIndex((eventIndex - 1) % 7) : string.Empty;
+                return daysUntil <= 4 && !SeasonComplete ? EventNameForIndex(eventIndex - 1) : string.Empty;
             }
         }
         public int DaysUntilUpcomingEvent
@@ -489,7 +493,7 @@ namespace AlpineResort.Sim
                     if (Facilities[i] != null)
                         required += FacilitySpec.Get(Facilities[i].Kind).StaffRequired;
                 required += (GroomerUnits + Tech.ExtraGroomers) * 2;
-                return required;
+                return Math.Max(1, required - Tech.RequiredStaffDiscount);
             }
         }
 
@@ -500,7 +504,7 @@ namespace AlpineResort.Sim
                 if (Staff <= 0)
                     return 0.0;
                 double ratio = MathUtil.Clamp((double)Staff / Math.Max(1, RequiredStaff), 0.25, 1.25);
-                return MathUtil.Clamp(ratio * (1.0 + BoardStaffLevel * 0.04), 0.25, 1.25);
+                return MathUtil.Clamp(ratio * (1.0 + BoardStaffLevel * 0.04 + Tech.StaffEfficiencyBonus), 0.25, 1.25);
             }
         }
 
@@ -670,7 +674,7 @@ namespace AlpineResort.Sim
             Message = "Built " + lift.Name + " for " + LoanBook.FormatMoney(cost) + " · " + lift.TowerCount + " towers · " +
                 lift.CarriersOnLine + " carriers · " + lift.RideTimeMinutes.ToString("0.0") + " min ride" +
                 ". Adds about " + Math.Round(addedDailyCapacity).ToString("N0") + " daily lift seats; upkeep " +
-                LoanBook.FormatMoney(lift.DailyUpkeep) + "/day plus power.";
+                LoanBook.FormatMoney(lift.DailyUpkeep * Tech.UpkeepMultiplier) + "/day plus power.";
             return true;
         }
 
@@ -1064,7 +1068,7 @@ namespace AlpineResort.Sim
             Facilities.Add(facility);
             Message = "Opened " + spec.Name + " for " + LoanBook.FormatMoney(spec.BuildCost) +
                 ". Adds up to " + LoanBook.FormatMoney(spec.RevenuePerGuest) + " per guest, needs " +
-                spec.StaffRequired + " staff, and costs " + LoanBook.FormatMoney(spec.DailyUpkeep) + "/day.";
+                spec.StaffRequired + " staff, and costs " + LoanBook.FormatMoney(spec.DailyUpkeep * Tech.UpkeepMultiplier) + "/day.";
             return true;
         }
 
@@ -1185,7 +1189,7 @@ namespace AlpineResort.Sim
             Day++;
             CalendarDay++;
             Weather.Advance(CalendarDay);
-            SnowmakingWaterM3 = Math.Min(SnowmakingWaterCapacityM3, SnowmakingWaterM3 + SnowmakingWaterRefillPerDayM3);
+            SnowmakingWaterM3 = Math.Min(SnowmakingWaterCapacityM3, SnowmakingWaterM3 + DailyWaterRefillM3);
             SnowmakingWaterUsedTodayM3 = 0.0;
             SnowmakingProducedTodayCm = 0.0;
             SnowmakingMachinesOperatingToday = 0;
@@ -1202,7 +1206,11 @@ namespace AlpineResort.Sim
                 eventRevenue = 0.0;
             }
             else
+            {
                 RollResortEvent(out eventName, out eventDemandFactor, out eventCapacityFactor, out eventCost, out eventRevenue);
+                eventCost *= Tech.EventCostMultiplier;
+                eventRevenue *= Tech.EventRevenueMultiplier;
+            }
             ApplyNaturalSnowfallAndMelt();
             PeakSnowpackThisSeason = Math.Max(PeakSnowpackThisSeason, SnowpackCm);
 
@@ -1215,7 +1223,8 @@ namespace AlpineResort.Sim
             for (int i = 0; i < Lifts.Count; i++)
             {
                 liftOps[i] = LiftEngineering.PrepareDay(Lifts[i], Day, Weather.WindSpeedKph, StaffingRatio,
-                    Tech.LiftThroughputBonus, hours, !offSeasonDay, Rng);
+                    Tech.LiftThroughputBonus, hours, !offSeasonDay, Rng,
+                    Tech.BreakdownRiskMultiplier, Tech.EmergencyCostMultiplier, Tech.LiftEnergyCostMultiplier);
                 liftHourlyCapacity[i] = liftOps[i].HourlyCapacity * (1.0 + BoardLiftLevel * 0.05);
                 liftEmergencyCost += liftOps[i].EmergencyCost;
             }
@@ -1268,7 +1277,7 @@ namespace AlpineResort.Sim
             double reputationFactor = 0.45 + Reputation / 100.0;
             double weatherFactor = WeatherSystem.DemandFactor(Weather.Current);
             double marketingFactor = 1.0 + (MarketingSpend / 3000.0) * 0.42 * Tech.MarketingEfficiency;
-            marketingFactor = Math.Min(marketingFactor, 2.3);
+            marketingFactor = Math.Min(marketingFactor, Tech.MarketingCap);
 
             // Visitor groups respond to the served trail mix, price and existing amenities.
             int greenRuns = 0, blueRuns = 0, expertRuns = 0;
@@ -1281,8 +1290,8 @@ namespace AlpineResort.Sim
                 else expertRuns++;
             }
             double priceValue = MathUtil.Clamp(1.0 - Math.Max(0.0, TicketPrice - 70.0) / 150.0, 0.28, 1.0);
-            double beginnerService = MathUtil.Clamp((greenRuns + blueRuns * 0.45) / 2.0, 0.0, 1.0) * 0.62 + priceValue * 0.16 + (Tech.Has("brand") ? 0.08 : 0.0) + (Tech.Has("skischool") ? 0.14 : 0.0);
-            double familyService = MathUtil.Clamp((greenRuns + blueRuns * 0.35) / 2.0, 0.0, 1.0) * 0.56 + priceValue * 0.16 + (Tech.Has("brand") ? 0.10 : 0.0) + (Tech.Has("park") ? 0.06 : 0.0) + (Tech.Has("rental") ? 0.12 : 0.0);
+            double beginnerService = MathUtil.Clamp((greenRuns + blueRuns * 0.45) / 2.0, 0.0, 1.0) * 0.62 + priceValue * 0.16 + (Tech.Has("brand") ? 0.08 : 0.0) + (Tech.Has("skischool") ? 0.14 : 0.0) + Tech.BeginnerServiceBonus;
+            double familyService = MathUtil.Clamp((greenRuns + blueRuns * 0.35) / 2.0, 0.0, 1.0) * 0.56 + priceValue * 0.16 + (Tech.Has("brand") ? 0.10 : 0.0) + (Tech.Has("park") ? 0.06 : 0.0) + (Tech.Has("rental") ? 0.12 : 0.0) + Tech.FamilyServiceBonus;
             double expertService = MathUtil.Clamp((expertRuns + blueRuns * 0.55) / 2.0, 0.0, 1.0) * 0.78 + MathUtil.Clamp((averageQuality - 45.0) / 55.0, 0.0, 1.0) * 0.22;
             double visitorAppeal = 0.42 * (0.58 + 0.72 * beginnerService) + 0.33 * (0.58 + 0.72 * familyService) + 0.25 * (0.58 + 0.72 * expertService);
 
@@ -1342,7 +1351,7 @@ namespace AlpineResort.Sim
                     continue;
                 FacilitySpec facilitySpec = FacilitySpec.Get(facility.Kind);
                 double earned = offSeasonDay ? 0.0 : guests * facilitySpec.RevenuePerGuest * facilityStaffFactor;
-                double upkeep = offSeasonDay ? 0.0 : facilitySpec.DailyUpkeep;
+                double upkeep = offSeasonDay ? 0.0 : facilitySpec.DailyUpkeep * Tech.UpkeepMultiplier;
                 facility.RevenueYesterday = earned;
                 facility.UpkeepYesterday = upkeep;
                 facility.LifetimeRevenue += earned;
@@ -1350,14 +1359,14 @@ namespace AlpineResort.Sim
                 facilityCost += upkeep;
             }
 
-            double staffCost = offSeasonDay ? 0.0 : Staff * StaffDailyWage;
+            double staffCost = offSeasonDay ? 0.0 : Staff * StaffDailyWage * Tech.StaffWageMultiplier;
             double liftCost = 0.0;
             double sumLiftEnergyCost = 0.0;
             if (!offSeasonDay)
             {
                 for (int i = 0; i < Lifts.Count; i++)
                 {
-                    liftCost += Lifts[i].DailyUpkeep + Lifts[i].EnergyCostYesterday;
+                    liftCost += Lifts[i].DailyUpkeep * Tech.UpkeepMultiplier + Lifts[i].EnergyCostYesterday;
                     sumLiftEnergyCost += Lifts[i].EnergyCostYesterday;
                 }
                 liftCost += liftEmergencyCost;
@@ -1384,7 +1393,8 @@ namespace AlpineResort.Sim
                 Loans.AdvanceMonth();
             }
 
-            double net = ticketRevenue + ancillary + facilityRevenue - staffCost - liftCost - facilityCost - groomingCost - snowCost - eventCost - marketingCost - interest;
+            double reserveYield = Math.Max(0.0, Cash) * Tech.CashYieldRate / 365.0;
+            double net = ticketRevenue + ancillary + facilityRevenue + reserveYield - staffCost - liftCost - facilityCost - groomingCost - snowCost - eventCost - marketingCost - interest;
             Cash += net;
 
             // Distribute today's skier visits through the guest-flow network model:
@@ -1407,6 +1417,7 @@ namespace AlpineResort.Sim
                 - 20.0 * Math.Max(0.0, (TicketPrice - 85.0) / 85.0)
                 + (Tech.Has("brand") ? 3.0 : 0.0)
                 + (Tech.Has("park") ? 3.0 : 0.0)
+                + Tech.SatisfactionBonus
                 + Math.Min(10.0, SkiableRuns * 2.5)
                 + Math.Min(8.0, Facilities.Count * 1.5)
                 + (visitorService - 0.55) * 13.0
@@ -1656,18 +1667,34 @@ namespace AlpineResort.Sim
 
         private static string EventAdvice(string eventName, double queueRatio, double snowpack)
         {
-            if (eventName.StartsWith("School holiday", StringComparison.Ordinal))
-                return queueRatio > 0.9 ? "Family demand is high; staff and lift capacity protect satisfaction." : "Family demand is high; keep beginner trails open and visible.";
-            if (eventName.StartsWith("Powder festival", StringComparison.Ordinal))
-                return snowpack < 55.0 ? "The thin base limited the festival boost; invest in snow coverage before the next powder event." : "Deep snow amplified turnout; groom the busiest runs after the powder rush.";
-            if (eventName.StartsWith("Local race", StringComparison.Ordinal))
-                return "The race brought a demand spike and a fixed event cost; queue control determines whether it pays back.";
-            if (eventName.StartsWith("High wind", StringComparison.Ordinal))
-                return "Wind cut lift capacity today; pause marketing and keep guests informed until service recovers.";
-            if (eventName.StartsWith("Gear demo", StringComparison.Ordinal))
-                return "Sponsor income is booked today; use the cash to shore up the resort's weakest operating bottleneck.";
-            if (eventName.StartsWith("Equipment breakdown", StringComparison.Ordinal))
-                return "The breakdown reduced uphill capacity and charged an emergency repair bill; service lift maintenance before the next crowd spike.";
+            for (int i = 0; i < ResortEvents.Length; i++)
+            {
+                if (!eventName.StartsWith(ResortEvents[i].Name, StringComparison.Ordinal))
+                    continue;
+                switch (i)
+                {
+                    case 0:
+                        return queueRatio > 0.9 ? "Family demand is high; staff and lift capacity protect satisfaction." : "Family demand is high; keep beginner trails open and visible.";
+                    case 1:
+                        return snowpack < 55.0 ? "The thin base limited the festival boost; invest in snow coverage before the next powder event." : "Deep snow amplified turnout; groom the busiest runs after the powder rush.";
+                    case 2:
+                        return "The race brought a demand spike and a fixed event cost; queue control determines whether it pays back.";
+                    case 3:
+                        return "Wind cut lift capacity today; pause marketing and keep guests informed until service recovers.";
+                    case 4:
+                        return "Sponsor income is booked today; use the cash to shore up the resort's weakest operating bottleneck.";
+                    case 5:
+                        return "The breakdown reduced uphill capacity and charged an emergency repair bill; service lift maintenance before the next crowd spike.";
+                    case 6:
+                        return "Attendance is lighter today; avoid extra capacity spending and use the breathing room for maintenance.";
+                    case 7:
+                        return "Sponsor income and family traffic arrive together; keep the base area staffed and queues short.";
+                    case 8:
+                        return "Event demand is up and the event carries a fixed cost; keep lift capacity ready and queues short.";
+                    default:
+                        return "Weekend demand is steady and brings sponsor income; keep guest services staffed to capture extra spending.";
+                }
+            }
             return "Attendance is lighter today; avoid extra capacity spending and use the breathing room for maintenance.";
         }
 
@@ -1994,6 +2021,68 @@ namespace AlpineResort.Sim
             return spent;
         }
 
+        private sealed class ResortEventDefinition
+        {
+            public readonly string Name;
+            public readonly string Headline;
+            public readonly double DemandFactor;
+            public readonly double ThinSnowDemandFactor;
+            public readonly double CapacityFactor;
+            public readonly double Cost;
+            public readonly double Revenue;
+
+            public ResortEventDefinition(string name, string headline, double demandFactor, double thinSnowDemandFactor,
+                double capacityFactor, double cost, double revenue)
+            {
+                Name = name;
+                Headline = headline;
+                DemandFactor = demandFactor;
+                ThinSnowDemandFactor = thinSnowDemandFactor;
+                CapacityFactor = capacityFactor;
+                Cost = cost;
+                Revenue = revenue;
+            }
+        }
+
+        private static readonly ResortEventDefinition[] ResortEvents =
+        {
+            new ResortEventDefinition("School holiday", "School holiday · family traffic up", 1.22, 0.0, 1.0, 0.0, 0.0),
+            new ResortEventDefinition("Powder festival", "Powder festival · strong turnout", 1.30, 1.08, 1.0, 0.0, 0.0),
+            new ResortEventDefinition("Local race", "Local race · lift queues build", 1.18, 0.0, 1.0, 4200.0, 0.0),
+            new ResortEventDefinition("High wind", "High wind · lift service slowed", 1.0, 0.0, 0.78, 0.0, 0.0),
+            new ResortEventDefinition("Gear demo", "Gear demo · sponsor contribution", 1.08, 0.0, 1.0, 0.0, 8500.0),
+            new ResortEventDefinition("Equipment breakdown", "Equipment breakdown · emergency repair", 1.0, 0.0, 0.72, 6800.0, 0.0),
+            new ResortEventDefinition("Quiet weekday", "Quiet weekday · lighter crowds", 0.82, 0.0, 1.0, 0.0, 0.0),
+            new ResortEventDefinition("Ice carnival", "Ice carnival · family evening", 1.16, 0.0, 1.0, 0.0, 5200.0),
+            new ResortEventDefinition("Freestyle jam", "Freestyle jam · park crowd", 1.20, 0.0, 1.0, 3200.0, 0.0),
+            new ResortEventDefinition("Wellness weekend", "Wellness weekend · steady bookings", 1.12, 0.0, 1.0, 0.0, 4200.0)
+        };
+
+        public static int EventRotationCount
+        {
+            get { return ResortEvents.Length; }
+        }
+
+        /// <summary>Returns one event's headline and operating modifiers for a rotation slot.</summary>
+        public static void DescribeEvent(int index, double snowpackCm, out string name, out double demandFactor,
+            out double capacityFactor, out double cost, out double revenue)
+        {
+            int slot = ((index % ResortEvents.Length) + ResortEvents.Length) % ResortEvents.Length;
+            ResortEventDefinition definition = ResortEvents[slot];
+            name = definition.Headline;
+            demandFactor = snowpackCm < 55.0 && definition.ThinSnowDemandFactor > 0.0
+                ? definition.ThinSnowDemandFactor : definition.DemandFactor;
+            capacityFactor = definition.CapacityFactor;
+            cost = definition.Cost;
+            revenue = definition.Revenue;
+        }
+
+        public static string EventNameForIndex(int index)
+        {
+            int slot = ((index % ResortEvents.Length) + ResortEvents.Length) % ResortEvents.Length;
+            return ResortEvents[slot].Name;
+        }
+
         private void RollResortEvent(out string name, out double demandFactor, out double capacityFactor,
             out double cost, out double revenue)
         {
@@ -2008,55 +2097,8 @@ namespace AlpineResort.Sim
             if (!scheduledEvent && Rng.NextFloat() > 0.035f)
                 return;
 
-            int roll = scheduledEvent ? ((SeasonDay / 27) - 1) % 7 : (int)(Rng.NextFloat() * 7f);
-            switch (roll)
-            {
-                case 0:
-                    name = "School holiday · family traffic up";
-                    demandFactor = 1.22;
-                    break;
-                case 1:
-                    name = "Powder festival · strong turnout";
-                    demandFactor = SnowpackCm >= 55.0 ? 1.30 : 1.08;
-                    break;
-                case 2:
-                    name = "Local race · lift queues build";
-                    demandFactor = 1.18;
-                    cost = 4200.0;
-                    break;
-                case 3:
-                    name = "High wind · lift service slowed";
-                    capacityFactor = 0.78;
-                    break;
-                case 4:
-                    name = "Gear demo · sponsor contribution";
-                    demandFactor = 1.08;
-                    revenue = 8500.0;
-                    break;
-                case 5:
-                    name = "Equipment breakdown · emergency repair";
-                    capacityFactor = 0.72;
-                    cost = 6800.0;
-                    break;
-                default:
-                    name = "Quiet weekday · lighter crowds";
-                    demandFactor = 0.82;
-                    break;
-            }
-        }
-
-        private static string EventNameForIndex(int index)
-        {
-            switch (index)
-            {
-                case 0: return "School holiday";
-                case 1: return "Powder festival";
-                case 2: return "Local race";
-                case 3: return "High wind";
-                case 4: return "Gear demo";
-                case 5: return "Equipment breakdown";
-                default: return "Quiet weekday";
-            }
+            int roll = scheduledEvent ? (SeasonDay / 27) - 1 : (int)(Rng.NextFloat() * EventRotationCount);
+            DescribeEvent(roll, SnowpackCm, out name, out demandFactor, out capacityFactor, out cost, out revenue);
         }
 
         private void ApplyNaturalSnowfallAndMelt()
@@ -2067,6 +2109,7 @@ namespace AlpineResort.Sim
                 melt += 4.5;
             else if (Weather.Current == WeatherKind.WarmSpell)
                 melt += 1.5;
+            melt *= Tech.SnowMeltMultiplier;
             SnowpackCm = Math.Max(0.0, SnowpackCm + snowfall - melt);
 
             for (int i = 0; i < Runs.Count; i++)
@@ -2200,14 +2243,14 @@ namespace AlpineResort.Sim
             {
                 if (SeasonComplete)
                     return 0.0;
-                double staff = Staff * StaffDailyWage;
+                double staff = Staff * StaffDailyWage * Tech.StaffWageMultiplier;
                 double lifts = 0.0;
                 for (int i = 0; i < Lifts.Count; i++)
-                    lifts += Lifts[i].DailyUpkeep + Lifts[i].EnergyCostPerDay;
+                    lifts += Lifts[i].DailyUpkeep * Tech.UpkeepMultiplier + Lifts[i].EnergyCostPerDay * Tech.LiftEnergyCostMultiplier;
                 double facilities = 0.0;
                 for (int i = 0; i < Facilities.Count; i++)
                     if (Facilities[i] != null)
-                        facilities += FacilitySpec.Get(Facilities[i].Kind).DailyUpkeep;
+                        facilities += FacilitySpec.Get(Facilities[i].Kind).DailyUpkeep * Tech.UpkeepMultiplier;
                 double interest = 0.0;
                 for (int i = 0; i < Loans.Loans.Count; i++)
                     interest += Loans.Loans[i].DailyInterest;
@@ -2249,7 +2292,7 @@ namespace AlpineResort.Sim
             get
             {
                 return LiftEngineering.BuildFleetReport(Lifts, StaffingRatio, Tech.LiftThroughputBonus,
-                    OperatingHours, Weather.WindSpeedKph);
+                    OperatingHours, Weather.WindSpeedKph, Tech.LiftEnergyCostMultiplier);
             }
         }
 

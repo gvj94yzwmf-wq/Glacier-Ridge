@@ -1063,7 +1063,7 @@ namespace AlpineResort.UI
                 GUILayout.EndHorizontal();
                 GUILayout.Label(lift.Spec.DriveLabel + " · " + Mathf.RoundToInt((float)lift.LengthM) + " m · " +
                     lift.TowerCount + " towers · " + lift.CarriersOnLine + " carriers · " +
-                    lift.RideTimeMinutes.ToString("0.0") + " min ride · " + LoanBook.FormatMoney(lift.DailyUpkeep) + "/day", _small);
+                    lift.RideTimeMinutes.ToString("0.0") + " min ride · " + LoanBook.FormatMoney(lift.DailyUpkeep * sim.Tech.UpkeepMultiplier) + "/day", _small);
                 GUILayout.Label("Yesterday " + Mathf.RoundToInt((float)lift.RidersYesterday).ToString("N0") + " riders · " +
                     (lift.WaitMinutes > 0.4f ? "wait " + Mathf.RoundToInt((float)lift.WaitMinutes) + " min · queue " + Mathf.RoundToInt((float)lift.QueueLength) : "no queue") +
                     " · " + Mathf.RoundToInt((float)LiftEngineering.UptimePercent(lift)) + "% uptime · " +
@@ -1321,7 +1321,7 @@ namespace AlpineResort.UI
             }
             GUILayout.Label("INSTALLED  " + fanCount + " FAN  ·  " + lanceCount + " LANCE     ACTIVE  " + operatingCannons, _small);
             GUILayout.Label("WATER RESERVOIR  ·  " + Mathf.RoundToInt((float)sim.SnowmakingWaterM3).ToString("N0") + " / " +
-                Mathf.RoundToInt((float)sim.SnowmakingWaterCapacityM3).ToString("N0") + " m³     REFILL  " + Mathf.RoundToInt((float)ResortSim.SnowmakingWaterRefillPerDayM3) + " m³/day", _small);
+                Mathf.RoundToInt((float)sim.SnowmakingWaterCapacityM3).ToString("N0") + " m³     REFILL  " + Mathf.RoundToInt((float)sim.DailyWaterRefillM3) + " m³/day", _small);
             Rect waterBar = GUILayoutUtility.GetRect(_panel.width - 64f, 9f);
             DrawBar(waterBar, (float)(sim.SnowmakingWaterM3 / System.Math.Max(1.0, sim.SnowmakingWaterCapacityM3)),
                 sim.SnowmakingWaterM3 > 350.0 ? new Color(0.4f, 0.79f, 0.93f) : new Color(1f, 0.57f, 0.38f), new Color(0.14f, 0.2f, 0.27f));
@@ -1331,7 +1331,7 @@ namespace AlpineResort.UI
                 : !sim.SnowmakingEnabled ? "NETWORK OFFLINE  ·  automatic snowmaking is disabled"
                 : sim.SnowCannons.Count == 0 ? "NO MACHINES  ·  install a fan gun or lance within range of an open trail"
                 : sim.SnowmakingWaterM3 <= 1.0 ? "STANDBY  ·  reservoir is empty; the daily refill is limited"
-                : sim.Weather.WetBulbTemperature > -2.0 ? "STANDBY  ·  wet-bulb is too warm; wait for the forecast cold window"
+                : sim.Weather.WetBulbTemperature > sim.Tech.SnowmakingMaxTemperature ? "STANDBY  ·  wet-bulb is too warm; wait for the forecast cold window"
                 : operatingCannons > 0 ? "PRODUCING  ·  " + sim.Weather.Forecast
                 : "COLD WINDOW  ·  check machine coverage, water stock, and available cash";
             GUILayout.Label(snowmakingStatus, _small);
@@ -1441,7 +1441,7 @@ namespace AlpineResort.UI
                 GUILayout.BeginVertical();
                 GUILayout.Label(spec.Name + " · " + LoanBook.FormatMoney(spec.BuildCost) + " · +" +
                     LoanBook.FormatMoney(spec.RevenuePerGuest) + " per guest · " + spec.StaffRequired + " staff · upkeep " +
-                    LoanBook.FormatMoney(spec.DailyUpkeep) + "/day", _label);
+                    LoanBook.FormatMoney(spec.DailyUpkeep * sim.Tech.UpkeepMultiplier) + "/day", _label);
                 GUILayout.Label(spec.Blurb, _small);
                 GUILayout.EndVertical();
                 GUILayout.FlexibleSpace();
@@ -1494,7 +1494,7 @@ namespace AlpineResort.UI
                         GUILayout.Label("Capacity " + Mathf.RoundToInt((float)liftPreview.RidersPerHour) + " riders/hr design · ride " +
                             liftPreview.RideTimeMinutes(lineLength).ToString("0.0") + " min at " + liftPreview.LineSpeedMps.ToString("0.0") +
                             " m/s · " + Mathf.RoundToInt((float)previewSeats).ToString("N0") + " seats/day · upkeep " +
-                            LoanBook.FormatMoney(liftPreview.UpkeepBase + liftPreview.UpkeepPerMeter * lineLength) + "/day · " +
+                            LoanBook.FormatMoney((liftPreview.UpkeepBase + liftPreview.UpkeepPerMeter * lineLength) * sim.Tech.UpkeepMultiplier) + "/day · " +
                             liftPreview.StaffRequired + " staff", _small);
                         if (!string.IsNullOrEmpty(Game.PendingLiftSurvey))
                             GUILayout.Label("SURVEY · " + Game.PendingLiftSurvey, _small);
@@ -1514,7 +1514,7 @@ namespace AlpineResort.UI
                         LiftSpec preview = LiftSpec.Get(Game.ToolLiftKind);
                         GUILayout.Label("Estimate · about " + Mathf.RoundToInt((float)LiftEngineering.ProjectedDailySeats(
                             Game.ToolLiftKind, sim.StaffingRatio, sim.Tech.LiftThroughputBonus, sim.OperatingHours)).ToString("N0") +
-                            " daily seats at current staffing · upkeep " + LoanBook.FormatMoney(preview.UpkeepBase) +
+                            " daily seats at current staffing · upkeep " + LoanBook.FormatMoney(preview.UpkeepBase * sim.Tech.UpkeepMultiplier) +
                             "/day plus length · " + preview.StaffRequired + " more staff needed.", _small);
                     }
                 }

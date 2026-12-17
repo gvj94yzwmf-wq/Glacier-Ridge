@@ -81,6 +81,50 @@ namespace AlpineResort.Tests
         }
 
         [Test]
+        public void IceRinkNeedsResearchThenEarnsRevenueAndAddsStaff()
+        {
+            var sim = NewResort();
+            TechNode node = sim.Tech.Find("ice_rink");
+            Assert.That(node, Is.Not.Null);
+            Assert.That(node.Requires, Contains.Item("spa"));
+            Assert.That(sim.TryBuildFacility(FacilityKind.IceRink, out _, out string error), Is.False);
+            Assert.That(error, Does.Contain("Research"));
+
+            sim.Tech.Unlock("ice_rink");
+            int requiredBefore = sim.RequiredStaff;
+            double fixedBefore = sim.DailyFixedCosts;
+            Assert.That(sim.TryBuildFacility(FacilityKind.IceRink, out Facility rink, out error), Is.True, error);
+            Assert.That(sim.HasFacility(FacilityKind.IceRink), Is.True);
+            Assert.That(sim.RequiredStaff, Is.EqualTo(requiredBefore + 4));
+            Assert.That(sim.DailyFixedCosts, Is.EqualTo(fixedBefore + 780.0).Within(0.01));
+
+            sim.Tick();
+            Assert.That(rink.RevenueYesterday, Is.GreaterThan(0.0));
+            Assert.That(rink.UpkeepYesterday, Is.EqualTo(780.0).Within(0.01));
+        }
+
+        [Test]
+        public void IceRinkStateSurvivesJsonRoundTripAndRestore()
+        {
+            var sim = NewResort();
+            sim.Tech.Unlock("ice_rink");
+            Assert.That(sim.TryBuildFacility(FacilityKind.IceRink, out Facility rink, out string error), Is.True, error);
+            sim.Tick();
+
+            ResortSimState saved = sim.CaptureState();
+            string json = UnityEngine.JsonUtility.ToJson(saved);
+            ResortSimState parsed = UnityEngine.JsonUtility.FromJson<ResortSimState>(json);
+            Assert.That(parsed.Facilities, Has.Length.EqualTo(1));
+            Assert.That(parsed.Facilities[0].Kind, Is.EqualTo(FacilityKind.IceRink));
+
+            sim.RestoreState(parsed);
+            Assert.That(sim.HasFacility(FacilityKind.IceRink), Is.True);
+            Assert.That(sim.FindFacility(FacilityKind.IceRink).Id, Is.EqualTo(rink.Id));
+            Assert.That(sim.FindFacility(FacilityKind.IceRink).LifetimeRevenue, Is.GreaterThan(0.0));
+            Assert.That(FacilitySpec.Get(FacilityKind.IceRink).Name, Is.EqualTo("Ice Rink"));
+        }
+
+        [Test]
         public void ProceduralAudioBuffersAreBoundedAndDeterministic()
         {
             float[] windA = ProceduralAudio.WindLoop(0.5f, 11, 380.0, 8000);

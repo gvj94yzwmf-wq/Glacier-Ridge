@@ -33,7 +33,7 @@ namespace AlpineResort.Game
     public static class SaveSlotStore
     {
         public const int SlotCount = 3;
-        public const int CurrentSchemaVersion = 7;
+        public const int CurrentSchemaVersion = 8;
         private const string Prefix = "GlacierRidge.SaveSlot.";
         public static string LastLoadError = "";
 
@@ -192,6 +192,8 @@ namespace AlpineResort.Game
             // Version 7 removes the player ski mode and those per-run ski records.
             // Schema 6 saves keep their facilities and corridors and load without the
             // removed fields, then re-sign on the next save.
+            // Version 8 adds the Ice Rink facility kind and research node. Schema 7 saves
+            // keep their existing facilities and re-sign on the next save.
             data.SchemaVersion = CurrentSchemaVersion;
             return true;
         }

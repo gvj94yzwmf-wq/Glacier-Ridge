@@ -21,6 +21,9 @@ namespace AlpineResort.Game
         public Lift Lift;
         public GameObject Root;
         public readonly List<Transform> Chairs = new List<Transform>();
+        public readonly List<GameObject> Passengers = new List<GameObject>();
+        public bool CarriersShown = true;
+        public bool PassengersShown = true;
         public readonly List<Vector3> Cable = new List<Vector3>();
         public readonly List<float> CableDistance = new List<float>();
         public float TotalLength;
@@ -30,6 +33,8 @@ namespace AlpineResort.Game
         public readonly List<float> TowerHeights = new List<float>();
         public float BaseNodeHeight = 6.2f;
         public float TopNodeHeight = 6.2f;
+        public Vector3 BaseWorld;
+        public Vector3 TopWorld;
         public float DisplaySpacingM = 18f;
         public bool IsSurfaceTow;
         public bool IsGondola;
@@ -144,6 +149,9 @@ namespace AlpineResort.Game
         private float _crowdTimer;
         private float _groomerTimer;
         private float _snowCannonTimer;
+        private const float CarrierVisibleDistance = 520f;
+        private const float PassengerVisibleDistance = 420f;
+        private const float VisibilityHysteresis = 80f;
 
         public int RunCount
         {
@@ -386,6 +394,8 @@ namespace AlpineResort.Game
 
             Vector3 basePosition = new Vector3(lift.BaseX, AlpineTerrain.SampleHeight(lift.BaseX, lift.BaseZ), lift.BaseZ);
             Vector3 topPosition = new Vector3(lift.TopX, AlpineTerrain.SampleHeight(lift.TopX, lift.TopZ), lift.TopZ);
+            visual.BaseWorld = basePosition;
+            visual.TopWorld = topPosition;
 
             try
             {
@@ -412,13 +422,16 @@ namespace AlpineResort.Game
                     string carrierName = lift.Kind == LiftKind.Gondola ? "Cabin"
                         : lift.Kind == LiftKind.Drag ? "T-bar" : "Chair";
                     GameObject chair = MeshKit.Create(carrierName, carrierMesh, carrierMaterial, visual.Root.transform);
+                    Renderer carrierRenderer = chair.GetComponent<Renderer>();
+                    if (carrierRenderer != null)
+                        carrierRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     visual.Chairs.Add(chair.transform);
 
                     if (lift.Kind == LiftKind.Gondola)
                     {
                         for (int rider = 0; rider < 8; rider++)
                         {
-                            if ((i * 3 + rider) % 4 == 0)
+                            if ((i * 3 + rider) % 2 == 0)
                                 continue;
                             float x = rider < 4 ? -0.72f : 0.72f;
                             float z = -0.82f + (rider % 4) * 0.54f;
@@ -427,6 +440,10 @@ namespace AlpineResort.Game
                             passenger.transform.localPosition = new Vector3(x, 1.12f, z);
                             passenger.transform.localScale = new Vector3(0.48f, 0.48f, 0.48f);
                             passenger.transform.localRotation = Quaternion.Euler(0f, x < 0f ? 90f : -90f, 0f);
+                            Renderer passengerRenderer = passenger.GetComponent<Renderer>();
+                            if (passengerRenderer != null)
+                                passengerRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                            visual.Passengers.Add(passenger);
                         }
                     }
 
@@ -436,7 +453,7 @@ namespace AlpineResort.Game
                         Mesh passengerMesh = _chairPassengerMesh;
                         for (int seat = 0; seat < seats; seat++)
                         {
-                            if ((i * 2 + seat) % 3 == 0)
+                            if ((i * 2 + seat) % 2 == 0)
                                 continue;
                             float width = seats == 4 ? 3.8f : 2.4f;
                             float x = -width * 0.5f + width * (seat + 0.5f) / seats;
@@ -444,6 +461,10 @@ namespace AlpineResort.Game
                                 passengerMesh, _jackets[(i * seats + seat) % _jackets.Length], chair.transform);
                             passenger.transform.localPosition = new Vector3(x, 0.95f, -0.08f);
                             passenger.transform.localRotation = Quaternion.identity;
+                            Renderer passengerRenderer = passenger.GetComponent<Renderer>();
+                            if (passengerRenderer != null)
+                                passengerRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                            visual.Passengers.Add(passenger);
                         }
                     }
                 }
@@ -1196,8 +1217,10 @@ namespace AlpineResort.Game
         public Vector3 SampleLiftCable(LiftVisual visual, float t, float lateral)
         {
             Lift lift = visual.Lift;
-            Vector3 basePosition = new Vector3(lift.BaseX, AlpineTerrain.SampleHeight(lift.BaseX, lift.BaseZ), lift.BaseZ);
-            Vector3 topPosition = new Vector3(lift.TopX, AlpineTerrain.SampleHeight(lift.TopX, lift.TopZ), lift.TopZ);
+            // The terminals stay fixed for the life of the lift; reuse their terrain height
+            // instead of sampling the DEM for every chair on every frame.
+            Vector3 basePosition = visual.BaseWorld;
+            Vector3 topPosition = visual.TopWorld;
             int nodes = visual.TowerFeet.Count + 2;
             float scaled = Mathf.Clamp01(t) * (nodes - 1);
             int index = Mathf.Clamp(Mathf.FloorToInt(scaled), 0, nodes - 2);
@@ -2160,12 +2183,17 @@ namespace AlpineResort.Game
         private void AnimateLifts(float delta)
         {
             float worldToMeters = LiftAlignment.WorldToMeters;
+            Camera camera = Camera.main;
+            bool hasCamera = camera != null;
+            Vector3 cameraPosition = hasCamera ? camera.transform.position : Vector3.zero;
             foreach (KeyValuePair<int, LiftVisual> pair in _lifts)
             {
                 LiftVisual visual = pair.Value;
                 Lift lift = visual.Lift;
                 if (visual.Chairs.Count == 0 || visual.Cable.Count < 2)
                     continue;
+
+                UpdateCarrierVisibility(visual, cameraPosition, hasCamera);
 
                 bool moving = lift.IsOpen && !lift.WindHold;
                 float speed = (float)(lift.LineSpeedMps / Mathf.Max(1f, worldToMeters)) * 0.85f;
@@ -2207,6 +2235,41 @@ namespace AlpineResort.Game
                     chair.rotation = Quaternion.LookRotation(goingUp ? lineFlat : -lineFlat, Vector3.up) *
                         Quaternion.Euler(0f, 0f, visual.IsSurfaceTow ? 0f : sway);
                 }
+            }
+        }
+
+        private static void UpdateCarrierVisibility(LiftVisual visual, Vector3 cameraPosition, bool hasCamera)
+        {
+            // Chairs, cabins and seated passengers are too small to read on a distant
+            // overview and cost one draw call each; show them only near the camera.
+            bool showCarriers = visual.CarriersShown;
+            bool showPassengers = visual.PassengersShown;
+            if (hasCamera)
+            {
+                Vector3 segment = visual.TopWorld - visual.BaseWorld;
+                float lengthSq = segment.sqrMagnitude;
+                float t = lengthSq > 0.001f
+                    ? Mathf.Clamp01(Vector3.Dot(cameraPosition - visual.BaseWorld, segment) / lengthSq)
+                    : 0f;
+                float distanceSq = (cameraPosition - (visual.BaseWorld + segment * t)).sqrMagnitude;
+                float carrierRange = visual.CarriersShown ? CarrierVisibleDistance : CarrierVisibleDistance - VisibilityHysteresis;
+                showCarriers = distanceSq <= carrierRange * carrierRange;
+                float passengerRange = visual.PassengersShown ? PassengerVisibleDistance : PassengerVisibleDistance - VisibilityHysteresis;
+                showPassengers = showCarriers && distanceSq <= passengerRange * passengerRange;
+            }
+            if (showCarriers != visual.CarriersShown)
+            {
+                visual.CarriersShown = showCarriers;
+                for (int c = 0; c < visual.Chairs.Count; c++)
+                    if (visual.Chairs[c] != null)
+                        visual.Chairs[c].gameObject.SetActive(showCarriers);
+            }
+            if (showPassengers != visual.PassengersShown)
+            {
+                visual.PassengersShown = showPassengers;
+                for (int p = 0; p < visual.Passengers.Count; p++)
+                    if (visual.Passengers[p] != null)
+                        visual.Passengers[p].SetActive(showPassengers);
             }
         }
 

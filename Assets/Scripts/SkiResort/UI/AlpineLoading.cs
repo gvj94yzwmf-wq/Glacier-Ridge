@@ -30,7 +30,6 @@ namespace AlpineResort.UI
             "WASD moves the camera · Shift goes five times faster · right-drag orbits",
             "A run only earns money when a lift tops out within 140 m of its start",
             "Space pauses the day, 1-4 sets the speed, N jumps to tomorrow",
-            "Press F to ski any open, lift-served run yourself",
             "Snow cannons run on cold nights and keep thin cover alive",
             "Facilities earn from every guest: restaurants, rentals, hotels, the spa",
             "Unlocks are bought with cash in the Research tab, then owned forever"

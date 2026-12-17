@@ -81,39 +81,6 @@ namespace AlpineResort.Tests
         }
 
         [Test]
-        public void SkiRecordKeepsBestTimeAndTopSpeed()
-        {
-            var sim = NewResort();
-            int runId = sim.Runs[0].Id;
-            int day = sim.Day;
-
-            Assert.That(sim.RecordSkiRun(runId, 62.5, 88.0, out bool newRecord), Is.True);
-            Assert.That(newRecord, Is.True);
-            Assert.That(sim.Runs[0].BestSkiSeconds, Is.EqualTo(62.5).Within(0.001));
-            Assert.That(sim.Runs[0].BestSkiTopSpeedKmh, Is.EqualTo(88.0).Within(0.001));
-            Assert.That(sim.Runs[0].BestSkiDay, Is.EqualTo(day));
-
-            Assert.That(sim.RecordSkiRun(runId, 70.0, 95.0, out newRecord), Is.True);
-            Assert.That(newRecord, Is.False);
-            Assert.That(sim.Runs[0].BestSkiSeconds, Is.EqualTo(62.5).Within(0.001));
-            Assert.That(sim.Runs[0].BestSkiTopSpeedKmh, Is.EqualTo(95.0).Within(0.001));
-
-            Assert.That(sim.RecordSkiRun(runId, 50.2, 60.0, out newRecord), Is.True);
-            Assert.That(newRecord, Is.True);
-            Assert.That(sim.Runs[0].BestSkiSeconds, Is.EqualTo(50.2).Within(0.001));
-            Assert.That(sim.Runs[0].BestSkiTopSpeedKmh, Is.EqualTo(95.0).Within(0.001));
-
-            Assert.That(sim.RecordSkiRun(9999, 40.0, 50.0, out newRecord), Is.False);
-            Assert.That(newRecord, Is.False);
-            Assert.That(sim.RecordSkiRun(runId, 0.0, 50.0, out newRecord), Is.False);
-            Assert.That(newRecord, Is.False);
-
-            Assert.That(ResortSim.FormatSkiTime(42.5), Does.StartWith("42").And.EndWith(" s"));
-            Assert.That(ResortSim.FormatSkiTime(75.25), Does.StartWith("1:"));
-            Assert.That(ResortSim.FormatSkiTime(-5.0), Does.StartWith("0"));
-        }
-
-        [Test]
         public void ProceduralAudioBuffersAreBoundedAndDeterministic()
         {
             float[] windA = ProceduralAudio.WindLoop(0.5f, 11, 380.0, 8000);
@@ -131,11 +98,6 @@ namespace AlpineResort.Tests
             Assert.That(hum.Length, Is.EqualTo(4000));
             Assert.That(ProceduralAudio.Rms(hum), Is.GreaterThan(0.05f));
             Assert.That(ProceduralAudio.Peak(hum), Is.LessThanOrEqualTo(0.51f));
-
-            float[] carve = ProceduralAudio.SkiCarve(0.4f, 29, 0.55, 8000);
-            Assert.That(carve.Length, Is.EqualTo(3200));
-            Assert.That(ProceduralAudio.Rms(carve), Is.GreaterThan(0.01f));
-            Assert.That(ProceduralAudio.Peak(carve), Is.LessThanOrEqualTo(0.56f));
 
             float[] tick = ProceduralAudio.UiTick(8000);
             Assert.That(tick.Length, Is.GreaterThan(100));

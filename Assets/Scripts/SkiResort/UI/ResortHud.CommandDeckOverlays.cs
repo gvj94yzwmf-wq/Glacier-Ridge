@@ -8,7 +8,7 @@ namespace AlpineResort.UI
 {
     public sealed partial class ResortHud
     {
-        private static readonly string[] DeckTutorialShort = { "Welcome", "Look around", "Build", "Run the day", "Ski it yourself" };
+        private static readonly string[] DeckTutorialShort = { "Welcome", "Look around", "Build", "Run the day" };
 
         private void DrawDeckMenu()
         {
@@ -65,7 +65,7 @@ namespace AlpineResort.UI
             GUI.color = Color.white;
             GUI.Label(new Rect(rect.x, y + 122f, rect.width, 24f), "ALPINE RESORT OPERATIONS", _deckEyebrow);
             GUI.Label(new Rect(rect.x, y + 151f, rect.width - 12f, 76f),
-                "Build a resort on real mountain terrain. Read the weather, shape the network, and ski your own lines.",
+                "Build a resort on real mountain terrain. Read the weather, shape the network, and run a resort guests remember.",
                 new GUIStyle(_wrap) { fontSize = Mathf.RoundToInt(15f * Mathf.Max(0.9f, _hudScale)) });
 
             float featureY = y + 254f;
@@ -73,8 +73,6 @@ namespace AlpineResort.UI
                 "Whistler, Stratton, and Front Range elevation data.");
             DrawDeckMenuFeature(rect.x, featureY + 62f, "02", "LIVE OPERATIONS",
                 "Weather, crowds, lifts, snow, and money on one clock.");
-            DrawDeckMenuFeature(rect.x, featureY + 124f, "03", "ONE MORE RUN",
-                "Drop in and ski the pistes you built.");
             // Keep this caption clear of the footer control hint on short windows.
             GUI.Label(new Rect(rect.x, rect.yMax - 22f, rect.width, 18f), "SEASON MANAGEMENT  /  PC", _deckTopMetric);
         }
@@ -579,50 +577,6 @@ namespace AlpineResort.UI
             if (GUI.Button(new Rect(panel.xMax - 148f, panel.yMax - 52f, 124f, 34f), "CONTINUE", _button))
                 CloseDeckResearchImplemented();
             GUI.Label(new Rect(x, panel.yMax - 46f, 140f, 16f), "ESC  CLOSE", _deckTopMetric);
-        }
-
-        private void DrawDeckSkiOverlay()
-        {
-            if (Game.Skier == null)
-                return;
-
-            float speed = Mathf.Max(0f, Game.Skier.SpeedKmh);
-            Rect speedRect = DeckSkiSpeedRect();
-            DrawDeckPanel(speedRect, new Color(0.03f, 0.065f, 0.095f, 0.96f), true);
-            GUI.Label(new Rect(speedRect.x + 18f, speedRect.y + 13f, speedRect.width - 36f, 14f), "MOUNTAIN RADIO  /  LIVE RUN", _deckEyebrow);
-            GUI.color = new Color(1f, 1f, 1f, 0.09f);
-            GUI.DrawTexture(new Rect(speedRect.x + 18f, speedRect.y + 31f, speedRect.width - 36f, 1f), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(speedRect.x + 16f, speedRect.y + 40f, speedRect.width - 100f, 58f), Mathf.RoundToInt(speed).ToString(), _deckDisplay);
-            GUI.Label(new Rect(speedRect.xMax - 83f, speedRect.y + 58f, 66f, 22f), "KM/H", _h2);
-            DrawDeckBar(new Rect(speedRect.x + 18f, speedRect.y + 99f, speedRect.width - 36f, 8f),
-                speed / 100f, speed > 70f ? DeckBad : DeckAccent);
-            GUI.Label(new Rect(speedRect.x + 18f, speedRect.y + 111f, speedRect.width - 36f, 18f),
-                "VERT " + Mathf.RoundToInt(Game.Skier.Vertical) + " m     /     TOP " + Mathf.RoundToInt(Game.Skier.TopSpeedKmh) + " km/h", _deckTopMetric);
-
-            Rect controls = DeckSkiControlsRect();
-            DrawDeckPanel(controls, new Color(0.03f, 0.065f, 0.095f, 0.9f), true);
-            GUI.Label(new Rect(controls.x + 16f, controls.y + 12f, controls.width - 32f, 14f), "CONTROLS", _deckEyebrow);
-            GUI.Label(new Rect(controls.x + 16f, controls.y + 31f, controls.width - 32f, 18f),
-                Screen.width < 560f ? "A/D CARVE   W TUCK   S BRAKE" : "A / D  CARVE      W  TUCK / ACCELERATE      S  BRAKE", _deckTopMetric);
-            GUI.Label(new Rect(controls.x + 16f, controls.y + 50f, controls.width - 32f, 20f),
-                Screen.width < 560f ? "SPACE JUMP   ·   F RETURN" : "SPACE  JUMP      F  RETURN TO RESORT", _deckClip);
-
-            GUI.Box(new Rect(Screen.width * 0.5f - 98f, 16f, 196f, 25f), GUIContent.none, _deckPill);
-            GUI.color = DeckAccent;
-            GUI.DrawTexture(new Rect(Screen.width * 0.5f - 88f, 27f, 4f, 4f), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(Screen.width * 0.5f - 76f, 20f, 160f, 16f), "SKI MODE  /  LIVE", _deckTopMetric);
-
-            if (Game.Skier.Finished)
-            {
-                float width = Mathf.Min(490f, Screen.width - 24f);
-                Rect result = new Rect((Screen.width - width) * 0.5f, Screen.height * 0.35f, width, 108f);
-                DrawDeckPanel(result, new Color(0.03f, 0.07f, 0.1f, 0.99f), true);
-                GUI.Label(new Rect(result.x + 20f, result.y + 14f, result.width - 40f, 14f), "RUN COMPLETE", _deckEyebrow);
-                GUI.Label(new Rect(result.x + 20f, result.y + 34f, result.width - 40f, 40f), Game.Skier.Result, _label);
-                GUI.Label(new Rect(result.x + 20f, result.y + 78f, result.width - 40f, 18f), "Returning to the resort...", _small);
-            }
         }
 
         private void DrawDeckToast()

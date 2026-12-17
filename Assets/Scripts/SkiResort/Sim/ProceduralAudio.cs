@@ -60,34 +60,6 @@ namespace AlpineResort.Sim
             return samples;
         }
 
-        /// <summary>Looping ski-edge carve swish: brighted noise with a slow pulse.</summary>
-        public static float[] SkiCarve(float seconds, int seed, double brightness = 0.55, int sampleRate = DefaultSampleRate)
-        {
-            int rate = Math.Max(8000, sampleRate);
-            int count = Math.Max(1, (int)Math.Round(Math.Max(0.05f, seconds) * rate));
-            float[] samples = new float[count];
-            uint state = (uint)seed * 1103515245u + 12345u;
-            double low = 0.0;
-            double high = 0.0;
-            double cut = MathUtil.Clamp(brightness, 0.05, 0.95);
-            double alphaLow = 0.02 + cut * 0.10;
-            double alphaHigh = 0.25 + cut * 0.55;
-            double pulseCycles = Math.Max(1.0, Math.Round(Math.Max(0.05f, seconds) * 2.0));
-            for (int i = 0; i < count; i++)
-            {
-                state = state * 1103515245u + 12345u;
-                double white = ((state >> 9) & 0xFFFF) / 32767.5 - 1.0;
-                low += alphaLow * (white - low);
-                high += alphaHigh * (white - high);
-                double t = i / (double)rate;
-                double pulse = 0.72 + 0.28 * Math.Sin(2.0 * Math.PI * pulseCycles * t / Math.Max(0.05f, seconds));
-                samples[i] = (float)((high - low) * pulse * 1.5);
-            }
-            Normalize(samples, 0.55f);
-            FadeEdges(samples, 0.04f, rate);
-            return samples;
-        }
-
         /// <summary>Short two-tone interface tick.</summary>
         public static float[] UiTick(int sampleRate = DefaultSampleRate)
         {

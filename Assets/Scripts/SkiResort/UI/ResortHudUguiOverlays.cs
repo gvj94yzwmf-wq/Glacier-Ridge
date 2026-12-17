@@ -18,7 +18,6 @@ namespace AlpineResort.UI
         private RectTransform _settingsPanel;
         private RectTransform _summaryPanel;
         private RectTransform _boardPanel;
-        private RectTransform _skiPanel;
 
         /// <summary>The one-time "set up your HUD" card shown on a first visit.</summary>
         private RectTransform _stylePanel;
@@ -52,10 +51,6 @@ namespace AlpineResort.UI
         private Text _boardParticipation;
         private readonly Text[] _boardProposalLabels = new Text[4];
         private readonly List<Text> _summaryAchievementLabels = new List<Text>();
-        private Text _skiStatus;
-        private Text _skiInfo;
-        private Text _skiResult;
-        private Text _skiTrickStatus;
         private readonly List<Text> _summaryGoalLabels = new List<Text>();
 
         private void BuildOverlays()
@@ -360,7 +355,6 @@ namespace AlpineResort.UI
             Section(content, "BUILDING", "Build tab: cut pistes, choose a lift type, and buy facilities. Click two points on the mountain for runs and lifts. A run earns only when a lift tops out within 140 m of it.");
             Section(content, "FACILITIES", "Restaurant, rental, lodge, terrain park, hotel and spa each need their unlock in the Unlocks tab. They earn per guest, need staff, and can be upgraded to level 2 for 60% more revenue.");
             Section(content, "UNLOCKS", "Every node is bought once with cash and owned immediately. Night skiing lights the pistes and adds two hours of lift capacity.");
-            Section(content, "SKIING", "F drops you onto any open, lift-served run. A/D turn - W or Shift tucks - S brakes - Space jumps - R restarts - F or Esc returns. Your best time is saved per run.");
             Section(content, "SEASON", "The season runs 150 days. Four goals track guests, net worth, reputation and the village. The game autosaves every day and resumes from that save.");
             Section(content, "KEYS", "Tab panel - F1 this help - H photo mode - F5 save - Esc pause menu");
         }
@@ -432,7 +426,7 @@ namespace AlpineResort.UI
             Button aberration = UGuiKit.Button(content, "", () => Game.SetAberration(!Game.AberrationEnabled), false, 11);
             UGuiKit.Size(aberration, -1f, 28f);
             Text aberrationLabel = aberration.GetComponentInChildren<Text>();
-            UGuiKit.Tip(aberration.gameObject, "Colour fringing at the frame edge, stronger at ski speed. High preset only");
+            UGuiKit.Tip(aberration.gameObject, "Colour fringing at the frame edge, stronger at the frame corners. High preset only");
 
             Button dof = UGuiKit.Button(content, "", () => Game.SetDepthOfField(!Game.DepthOfFieldEnabled), false, 11);
             UGuiKit.Size(dof, -1f, 28f);
@@ -637,55 +631,6 @@ namespace AlpineResort.UI
             UGuiKit.Size(stay, -1f, 26f);
         }
 
-        // ---- Ski HUD --------------------------------------------------------
-
-        private void BuildSkiPanel()
-        {
-            _skiPanel = CenteredPanel("Ski", 460f, 140f, 12);
-            _skiPanel.anchorMin = new Vector2(0.5f, 0f);
-            _skiPanel.anchorMax = new Vector2(0.5f, 0f);
-            _skiPanel.pivot = new Vector2(0.5f, 0f);
-            _skiPanel.anchoredPosition = new Vector2(0f, 20f);
-
-            HorizontalLayoutGroup head = UGuiKit.Row(_skiPanel, 8f, 0);
-            UGuiKit.Size(head, -1f, 20f);
-            Text title = UGuiKit.Line(head.transform, "SKIING", 12, HudPalette.Amber, 18f);
-            title.fontStyle = FontStyle.Bold;
-            UGuiKit.Size(title, 66f, 18f);
-            _skiStatus = UGuiKit.Line(head.transform, "", 12, HudPalette.Text, 18f);
-            _skiStatus.fontStyle = FontStyle.Bold;
-            UGuiKit.Flexible(_skiStatus, 1f, 0f);
-
-            _skiInfo = UGuiKit.Line(_skiPanel, "", 10, HudPalette.Dim, 16f);
-            _skiTrickStatus = UGuiKit.Wrapped(_skiPanel, "", 10, HudPalette.AmberSoft, 20f);
-            _skiResult = UGuiKit.Wrapped(_skiPanel, "", 10, HudPalette.Good, 20f);
-            UGuiKit.Wrapped(_skiPanel, "A/D turn - W or Shift tuck - S brake - Space jump - R restart - F or Esc return", 9, HudPalette.Faint, 26f);
-
-            _skiPanel.gameObject.SetActive(false);
-            _globalRefreshers.Add(RefreshSkiPanel);
-        }
-
-        private void RefreshSkiPanel()
-        {
-            if (_skiPanel == null || !SkiMode)
-                return;
-            SkiPlayer skier = Game.Skier;
-            if (skier == null)
-                return;
-
-            Run run = Game.Sim.FindRun(skier.RunId);
-            _skiInfo.text = "Time " + ResortGame.FormatTime(skier.Elapsed) + " - vertical " + Mathf.RoundToInt(skier.Vertical) + " m" +
-                (run != null && run.BestTimeSeconds > 0f ? " - best " + ResortGame.FormatTime(run.BestTimeSeconds) : "");
-            _skiTrickStatus.text = skier.TrickStatus + "  |  PARK " + skier.TrickScore + "  |  COMBO " + skier.ComboCount +
-                (skier.Airtime > 0.05f ? "  |  AIR " + skier.Airtime.ToString("0.0") + "s" : "");
-            _skiTrickStatus.color = skier.TrickStatus.StartsWith("BAIL", System.StringComparison.Ordinal)
-                ? HudPalette.Bad
-                : skier.TrickStatus.StartsWith("CLEAN", System.StringComparison.Ordinal)
-                    ? HudPalette.Good
-                    : HudPalette.AmberSoft;
-            _skiResult.text = skier.Finished ? skier.Result : "";
-        }
-
         // ---- Refresh --------------------------------------------------------
 
         private void RefreshOverlays()
@@ -827,7 +772,7 @@ namespace AlpineResort.UI
             _stylePromptChecked = true;
             if (PlayerPrefs.GetInt(StylePromptKey, 0) != 0)
                 return;
-            if (SkiMode || PhotoMode || _pauseMenu || _helpOpen || _settingsOpen ||
+            if (PhotoMode || _pauseMenu || _helpOpen || _settingsOpen ||
                 (!_summaryDismissed && SummaryVisible()))
                 return;
 

@@ -23,8 +23,8 @@ is the HUD skin under `Assets/Resources/Ui`; everything in the world is still bu
   bloom-bright core, a cratered moon that also lights the snow, 1,500 stars with a milky way, aurora
   ribbons, shooting stars and drifting cloud banks.
 - URP post-processing (`Graphics/PostFx.cs`): ACES tonemapping, bloom, colour grading, white balance,
-  vignette, grain, chromatic aberration, photo-mode depth of field and ski-speed motion blur, all
-  graded by time of day and weather.
+  vignette, grain, chromatic aberration and photo-mode depth of field, all graded by time of day
+  and weather.
 - Fan snow cannons line every piste with a visible spray plume; the plant is installed on day one and
   can be idled from the rail. A flag line marks the true summit.
 - The base area is dressed with a marked car park, parked cars, a coach, a snowcat, a snowmobile,
@@ -111,8 +111,7 @@ the folder is missing, in which case every style falls back to the flat colours 
 rasteriser, so deleting the art cannot break the HUD.
 
 **Season flow** — a season summary appears when the 150 days end (or the bank takes over) with the
-season's numbers, goal results and a restart button. Best ski times are saved per run and shown in the
-ski overlay alongside the timer and a speed bar.
+season's numbers, goal results and a restart button.
 
 **Loading screen** (`UI/AlpineLoading.cs`) covers the world build with a gradient, a generated ridge
 silhouette, a progress bar and rotating tips while `ResortGame` assembles the terrain over several
@@ -136,13 +135,10 @@ frames.
 | F3 | Cycle graphics preset (Low / Medium / High) |
 | F2 | Cycle HUD density (Comfortable / Compact) |
 | F4 | Toggle HUD high contrast |
-| F | Ski a run yourself / return to management |
-| Esc | Exit skiing, cancel a build tool, or open the pause menu |
+| Esc | Cancel a build tool |
 | F1 | Controls and tips overlay |
 | H | Photo mode (hides the whole HUD) |
 | F5 | Save the season now |
-| Skiing: A/D, W/Shift, S, Space | Turn, tuck, brake, jump |
-| Skiing: R | Restart the run and the timer |
 
 Build tools: press *Cut a new run* or a lift's *Place* button, then click two points on the mountain.
 A run only earns money when a lift's top station is within 140 m of the run's top.
@@ -344,7 +340,7 @@ tech unlocks, facility gating, upgrades and revenue, night-skiing capacity, seas
 round trip (including deterministic continuation after a reload) and the difficulty curve.
 
 ```bash
-Unity -batchmode -quit -projectPath . -runTests -testPlatform EditMode \
+Unity -batchmode -projectPath . -runTests -testPlatform EditMode \
       -testResults "$(pwd)/test-results.xml" -logFile "$(pwd)/Logs/test-run.log"
 ```
 

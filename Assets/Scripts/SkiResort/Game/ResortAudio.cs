@@ -4,7 +4,7 @@ using UnityEngine;
 namespace AlpineResort.Game
 {
     /// <summary>
-    /// Plays the procedural resort soundscape: wind ambience, lift hum, ski carve and
+    /// Plays the procedural resort soundscape: wind ambience, lift hum and
     /// short interface ticks. Every clip is generated at startup from sample buffers.
     /// </summary>
     public sealed class ResortAudio : MonoBehaviour
@@ -13,7 +13,6 @@ namespace AlpineResort.Game
 
         private AudioSource _wind;
         private AudioSource _lift;
-        private AudioSource _carve;
         private AudioSource _ui;
         private bool _ready;
 
@@ -23,13 +22,10 @@ namespace AlpineResort.Game
                 Destroy(_wind.gameObject);
             if (_lift != null)
                 Destroy(_lift.gameObject);
-            if (_carve != null)
-                Destroy(_carve.gameObject);
             if (_ui != null)
                 Destroy(_ui.gameObject);
             _wind = CreateLoop("Wind ambience", ProceduralAudio.WindLoop(8f, 11, 380.0));
             _lift = CreateLoop("Lift hum", ProceduralAudio.LiftHum(4f, 55.0));
-            _carve = CreateLoop("Ski carve", ProceduralAudio.SkiCarve(1.5f, 29, 0.55));
             _ui = CreateSource("UI tick", ProceduralAudio.UiTick(), false);
             _ready = true;
         }
@@ -59,10 +55,10 @@ namespace AlpineResort.Game
             return source;
         }
 
-        /// <summary>Follows weather wind, open lifts and player ski speed.</summary>
-        public void UpdateState(ResortSim sim, SkiPlayer skier)
+        /// <summary>Follows weather wind and the number of open lifts.</summary>
+        public void UpdateState(ResortSim sim)
         {
-            if (!_ready || _wind == null || _lift == null || _carve == null)
+            if (!_ready || _wind == null || _lift == null)
                 return;
             float delta = Time.unscaledDeltaTime;
             bool active = Enabled && sim != null;
@@ -88,13 +84,6 @@ namespace AlpineResort.Game
             }
             _lift.volume = Mathf.MoveTowards(_lift.volume, liftTarget, delta * 0.5f);
             _lift.pitch = Mathf.Lerp(_lift.pitch, liftPitch, 1f - Mathf.Exp(-3f * delta));
-
-            bool skiing = active && skier != null && skier.Active && !skier.Finished;
-            float speedFactor = skiing ? Mathf.Clamp01(skier.SpeedKmh / 70f) : 0f;
-            float carveTarget = speedFactor * 0.34f;
-            _carve.volume = Mathf.MoveTowards(_carve.volume, carveTarget, delta * 1.6f);
-            if (_carve.volume > 0.001f)
-                _carve.pitch = Mathf.Lerp(0.85f, 1.28f, speedFactor);
         }
 
         public void PlayUiTick()

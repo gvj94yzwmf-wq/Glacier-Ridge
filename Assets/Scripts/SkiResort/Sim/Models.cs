@@ -450,10 +450,6 @@ namespace AlpineResort.Sim
         public bool Served;
         public double VisitsYesterday;
         public double LifetimeVisits;
-        // Best player ski run in seconds and top speed in km/h. Zero means no record yet.
-        public double BestSkiSeconds;
-        public double BestSkiTopSpeedKmh;
-        public int BestSkiDay;
 
         /// <summary>0 = bunny slope, 1 = expert. 40 degrees of pitch is the top of the scale.</summary>
         public double Difficulty

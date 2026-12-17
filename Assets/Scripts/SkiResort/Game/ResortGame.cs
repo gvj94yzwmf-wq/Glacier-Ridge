@@ -33,7 +33,7 @@ namespace AlpineResort.Game
     public static class SaveSlotStore
     {
         public const int SlotCount = 3;
-        public const int CurrentSchemaVersion = 6;
+        public const int CurrentSchemaVersion = 7;
         private const string Prefix = "GlacierRidge.SaveSlot.";
         public static string LastLoadError = "";
 
@@ -179,12 +179,19 @@ namespace AlpineResort.Game
                 }
             }
 
+            // Schema 5 saves have no facility list. Use an explicit empty array so
+            // older saves never expose a null collection.
+            if (version < 6 && data.Simulation.Facilities == null)
+                data.Simulation.Facilities = new Facility[0];
+
             // Version 5 digests the stored save text instead of parsed doubles. Older
             // checksums cannot be verified reliably, so accept them and re-sign on the
             // next save.
-            // Version 6 adds guest-service facilities, lift corridor surveys and per-run
-            // ski records. Missing fields load as empty lists or zero, so older saves
-            // continue with no facilities and no ski records.
+            // Version 6 added guest-service facilities, lift corridor surveys and per-run
+            // ski records; missing fields loaded as empty lists or zero.
+            // Version 7 removes the player ski mode and those per-run ski records.
+            // Schema 6 saves keep their facilities and corridors and load without the
+            // removed fields, then re-sign on the next save.
             data.SchemaVersion = CurrentSchemaVersion;
             return true;
         }
@@ -253,7 +260,6 @@ namespace AlpineResort.Game
         public ResortVisuals Visuals;
         public AlpineTerrain Terrain;
         public OrbitCamera Orbit;
-        public SkiPlayer Skier;
         public ResortHud Hud;
         public ResortAudio Audio;
         public Camera GameCamera;
@@ -276,9 +282,7 @@ namespace AlpineResort.Game
         }
         public string Status = "";
         public float StatusUntil;
-        public int SelectedRunId = -1;
         public int SelectedLiftId = -1;
-        private int _skiRunId = -1;
         public string PendingLiftSurvey = "";
 
         public BuildTool Tool = BuildTool.None;
@@ -418,17 +422,16 @@ namespace AlpineResort.Game
             _visualClockSeconds += Time.unscaledDeltaTime;
             BlendWeatherLook(Time.unscaledDeltaTime);
             if (Audio != null)
-                Audio.UpdateState(Sim, Skier);
+                Audio.UpdateState(Sim);
             if (MenuOpen)
                 return;
 
             UpdateBuildPreview();
 
-            bool skiing = Skier != null && Skier.Active;
             if (Orbit != null)
             {
-                Orbit.InputEnabled = !skiing;
-                Orbit.PointerInputEnabled = !skiing && !Hud.PointerOverUi;
+                Orbit.InputEnabled = true;
+                Orbit.PointerInputEnabled = !Hud.PointerOverUi;
                 Orbit.PanEnabled = Tool == BuildTool.None;
             }
 
@@ -439,9 +442,6 @@ namespace AlpineResort.Game
                 _autosaveTimer = 0f;
                 SaveCurrentSlot();
             }
-
-            if (skiing)
-                return;
 
             if (!Paused && !Sim.CalendarPaused)
             {
@@ -523,7 +523,6 @@ namespace AlpineResort.Game
                 Speed = 1f;
                 Status = "";
                 StatusUntil = 0f;
-                SelectedRunId = -1;
                 SelectedLiftId = -1;
                 PendingLiftSurvey = "";
                 Tool = BuildTool.None;
@@ -596,7 +595,6 @@ namespace AlpineResort.Game
             }
             Terrain = null;
             Visuals = null;
-            Skier = null;
             _previewLine = null;
             _firstMarker = null;
             _cursorMarker = null;
@@ -718,12 +716,6 @@ namespace AlpineResort.Game
                 : AlpineTerrain.ActiveProfile == MountainProfile.WhistlerBlackcomb ? 650f : 390f;
             Orbit.MinimumDistance = 72f;
             Orbit.Snap();
-
-            GameObject skierObject = new GameObject("Player Skier");
-            skierObject.transform.SetParent(transform, false);
-            Skier = skierObject.AddComponent<SkiPlayer>();
-            Skier.Initialize(GameCamera);
-            Skier.RunCompleted += OnSkiRunCompleted;
 
             CreatePreviewObjects();
             CreateSnowfall();
@@ -1370,8 +1362,6 @@ namespace AlpineResort.Game
                 {
                     case ResortCommandKind.RemoveRun:
                         Visuals.RemoveRunVisual(command.IntA);
-                        if (SelectedRunId == command.IntA)
-                            SelectedRunId = -1;
                         break;
                     case ResortCommandKind.RemoveLift:
                         Visuals.RemoveLiftVisual(command.IntA);
@@ -1585,11 +1575,11 @@ namespace AlpineResort.Game
                 return;
             bool overUi = Hud != null && Hud.PointerOverUi;
 
-            if (keyboard.spaceKey.wasPressedThisFrame && !overUi && !(Skier != null && Skier.Active))
+            if (keyboard.spaceKey.wasPressedThisFrame && !overUi)
                 TogglePause();
-            if (!overUi && !(Skier != null && Skier.Active) && keyboard.homeKey.wasPressedThisFrame)
+            if (!overUi && keyboard.homeKey.wasPressedThisFrame)
                 FocusBaseLodge();
-            if (!overUi && !(Skier != null && Skier.Active) && keyboard.tabKey.wasPressedThisFrame)
+            if (!overUi && keyboard.tabKey.wasPressedThisFrame)
                 FocusNextLift();
             if (keyboard.digit1Key.wasPressedThisFrame)
                 SetSpeed(0);
@@ -1599,20 +1589,8 @@ namespace AlpineResort.Game
                 SetSpeed(2);
             if (keyboard.digit4Key.wasPressedThisFrame)
                 SetSpeed(3);
-            if (keyboard.fKey.wasPressedThisFrame)
-            {
-                if (Skier != null && Skier.Active)
-                    ExitSkiMode();
-                else
-                    EnterSkiMode();
-            }
             if (keyboard.escapeKey.wasPressedThisFrame)
-            {
-                if (Skier != null && Skier.Active)
-                    ExitSkiMode();
-                else
-                    CancelTool();
-            }
+                CancelTool();
             if (Tool == BuildTool.SnowCannon)
             {
                 if (keyboard.qKey.wasPressedThisFrame)
@@ -1623,9 +1601,9 @@ namespace AlpineResort.Game
             if (keyboard.nKey.wasPressedThisFrame && !Paused)
                 AdvanceDay();
 #else
-            if (Input.GetKeyDown(KeyCode.Home) && !(Skier != null && Skier.Active))
+            if (Input.GetKeyDown(KeyCode.Home))
                 FocusBaseLodge();
-            if (Input.GetKeyDown(KeyCode.Tab) && !(Skier != null && Skier.Active))
+            if (Input.GetKeyDown(KeyCode.Tab))
                 FocusNextLift();
             if (Tool == BuildTool.SnowCannon)
             {
@@ -2302,7 +2280,6 @@ namespace AlpineResort.Game
                 Visuals.AddRun(run);
                 Visuals.SyncResort(Sim, true, new[] { path });
                 Sim.RefreshServedRuns();
-                SelectedRunId = run.Id;
                 SetStatus(run.Served
                     ? "Opened " + run.Name + " (" + run.DifficultyLabel + "). Your existing lift serves it; trail variety and guest capacity improved."
                     : "Opened " + run.Name + ", but it is not lift-served yet. Place a lift top within 140 m of its summit.", 8f);
@@ -2381,81 +2358,6 @@ namespace AlpineResort.Game
                 if (!AlpineTerrain.IsOnPlayableSlope(path[i].x, path[i].z))
                     return false;
             return true;
-        }
-
-        // ---- Ski mode --------------------------------------------------------
-
-        public void EnterSkiMode()
-        {
-            if (Skier == null || Sim == null)
-                return;
-            Run chosen = null;
-            if (SelectedRunId >= 0)
-                chosen = Sim.FindRun(SelectedRunId);
-            if (chosen == null || !chosen.IsOpen || !chosen.Served || chosen.SnowQuality < 25.0)
-            {
-                for (int i = 0; i < Sim.Runs.Count; i++)
-                {
-                    Run run = Sim.Runs[i];
-                    if (run.IsOpen && run.Served && run.SnowQuality >= 25.0)
-                    {
-                        chosen = run;
-                        break;
-                    }
-                }
-            }
-            if (chosen == null)
-            {
-                SetStatus("No open, lift-served run to ski. Build a lift that reaches a run.", 7f);
-                return;
-            }
-
-            List<Vector3> path;
-            if (!Visuals.TryGetRunPath(chosen.Id, out path))
-            {
-                SetStatus("That run is not drawn yet.", 5f);
-                return;
-            }
-
-            CancelTool();
-            SelectedRunId = chosen.Id;
-            _skiRunId = chosen.Id;
-            Paused = true;
-            Orbit.enabled = false;
-            Orbit.ScreenShift = 0f;
-            Vector3 bottom = new Vector3(chosen.BottomX, 0f, chosen.BottomZ);
-            Skier.Launch(path, bottom);
-            Hud.SkiMode = true;
-            SetStatus("Skiing " + chosen.Name + ". A/D to turn, W to tuck, S to brake, Space to jump, F to exit.", 6f);
-        }
-
-        public void ExitSkiMode()
-        {
-            if (Skier == null)
-                return;
-            Skier.Stop();
-            _skiRunId = -1;
-            Orbit.enabled = true;
-            Orbit.ScreenShift = 0.3f;
-            Orbit.Snap();
-            Paused = false;
-            if (Hud != null)
-                Hud.SkiMode = false;
-        }
-
-        private void OnSkiRunCompleted()
-        {
-            string result = Skier.Result;
-            int runId = _skiRunId;
-            float seconds = Skier.ElapsedSeconds;
-            float topSpeed = Skier.TopSpeedKmh;
-            _skiRunId = -1;
-            bool newRecord = false;
-            if (Sim != null && runId >= 0 && Sim.RecordSkiRun(runId, seconds, topSpeed, out newRecord) && newRecord)
-                result = string.IsNullOrEmpty(result) ? Sim.Message : Sim.Message + " " + result;
-            ExitSkiMode();
-            if (!string.IsNullOrEmpty(result))
-                SetStatus(result, 8f);
         }
     }
 }

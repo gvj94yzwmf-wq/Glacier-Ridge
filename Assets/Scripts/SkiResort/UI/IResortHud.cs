@@ -8,7 +8,6 @@ namespace AlpineResort.UI
     {
         bool PointerOverUi { get; }
         bool IsTyping { get; }
-        bool SkiMode { get; set; }
         bool PhotoMode { get; set; }
 
         void ResetUi();

@@ -12,7 +12,6 @@ namespace AlpineResort.UI
     public sealed partial class ResortHud : MonoBehaviour
     {
         public ResortGame Game;
-        public bool SkiMode;
 
         public bool PointerOverUi { get; private set; }
         public bool IsTyping { get; private set; }
@@ -76,16 +75,14 @@ namespace AlpineResort.UI
             "WELCOME TO THE MOUNTAIN",
             "LOOK AROUND",
             "BUILD A LIFT AND A TRAIL",
-            "RUN THE DAY",
-            "SKI IT YOURSELF"
+            "RUN THE DAY"
         };
         private static readonly string[] TutorialBodies =
         {
-            "You run a ski resort. Keep the lifts turning, the pistes covered and the guests happy.\n\nThis short tour covers the five controls you will use every day.",
+            "You run a ski resort. Keep the lifts turning, the pistes covered and the guests happy.\n\nThis short tour covers the four basics you will use every day.",
             "Right-drag to orbit the mountain, WASD to pan, and the mouse wheel or +/- to zoom.\n\nTab opens and closes the management panel. Home focuses the base area.",
             "Open the Build tab, choose a lift or a trail, then click its two endpoints on the mountain.\n\nA trail only earns money when a lift top is within 140 m of the trail top. The preview tells you whether the route is connected.",
-            "Space pauses, 1/2/3 set speed and N advances one day. Grooming and snowmaking run overnight.\n\nWatch the mountain card: powder, corduroy, packed snow and ice all ski differently, and skiers leave matching tracks.",
-            "Press F to ski the selected run. A/D turn, W tucks, S brakes, Space jumps and R restarts. Esc returns to management.\n\nThat is everything you need to start. Have a good season."
+            "Space pauses, 1/2/3 set speed and N advances one day. Grooming and snowmaking run overnight.\n\nWatch the mountain card: powder, corduroy, packed snow and ice all ski differently, and skiers leave matching tracks."
         };
         private static readonly string[] TermNames = { "6 mo", "1 yr", "2 yr", "3 yr" };
         private static readonly int[] TermDays = { 180, 365, 730, 1095 };
@@ -108,7 +105,6 @@ namespace AlpineResort.UI
             _tutorialResumePaused = false;
             _tab = 0;
             _scroll = Vector2.zero;
-            SkiMode = false;
             _briefingCollapsed = false;
             _goalsCollapsed = false;
             LoadPresentationPreferences();
@@ -248,32 +244,25 @@ namespace AlpineResort.UI
 
             DrawTopBar();
 
-            if (SkiMode)
+            GUI.Box(_panel, GUIContent.none, _panelStyle);
+            GUILayout.BeginArea(new Rect(_panel.x + 8f, _panel.y + 8f, _panel.width - 16f, _panel.height - 16f));
+            DrawTabs();
+            _scroll = GUILayout.BeginScrollView(_scroll, false, true, GUILayout.ExpandHeight(true));
+            switch (_tab)
             {
-                DrawSkiOverlay();
+                case 0: DrawResortTab(); break;
+                case 1: DrawBuildTab(); break;
+                case 2: DrawFinanceTab(); break;
+                case 3: DrawStocksTab(); break;
+                case 4: DrawTechTab(); break;
+                default: DrawPresentationTab(); break;
             }
-            else
-            {
-                GUI.Box(_panel, GUIContent.none, _panelStyle);
-                GUILayout.BeginArea(new Rect(_panel.x + 8f, _panel.y + 8f, _panel.width - 16f, _panel.height - 16f));
-                DrawTabs();
-                _scroll = GUILayout.BeginScrollView(_scroll, false, true, GUILayout.ExpandHeight(true));
-                switch (_tab)
-                {
-                    case 0: DrawResortTab(); break;
-                    case 1: DrawBuildTab(); break;
-                    case 2: DrawFinanceTab(); break;
-                    case 3: DrawStocksTab(); break;
-                    case 4: DrawTechTab(); break;
-                    default: DrawPresentationTab(); break;
-                }
-                GUILayout.EndScrollView();
-                GUILayout.EndArea();
-                // On narrow windows, the resort panel owns the side of the screen; don't stack another card over it.
-                if (_showMountainReadout && Screen.width >= 760f) DrawMountainReadout();
-                if (_showCameraControls && Screen.width >= 520f) DrawCameraControls();
-                DrawBuildBanner();
-            }
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+            // On narrow windows, the resort panel owns the side of the screen; don't stack another card over it.
+            if (_showMountainReadout && Screen.width >= 760f) DrawMountainReadout();
+            if (_showCameraControls && Screen.width >= 520f) DrawCameraControls();
+            DrawBuildBanner();
 
             DrawToast();
             DrawSeasonEnd();
@@ -307,9 +296,8 @@ namespace AlpineResort.UI
             bool over = topBar.Contains(mouse) || calendar.Contains(mouse);
             if (Game.MenuOpen)
                 return true;
-            if (!SkiMode)
-                over |= panel.Contains(mouse);
-            if (!SkiMode && _showCameraControls && Screen.width >= 520f)
+            over |= panel.Contains(mouse);
+            if (_showCameraControls && Screen.width >= 520f)
                 over |= camera.Contains(mouse);
             if (Game.StatusVisible)
                 over |= toast.Contains(mouse);
@@ -317,7 +305,7 @@ namespace AlpineResort.UI
                 over |= _seasonCard.Contains(mouse);
             if (Game.Sim.SeasonReviewPending)
                 over |= SeasonReviewRect().Contains(mouse);
-            if (!SkiMode && Game.Tool != BuildTool.None)
+            if (Game.Tool != BuildTool.None)
                 over |= new Rect(0f, Screen.height - 124f, Screen.width, 124f).Contains(mouse);
             return over;
         }
@@ -347,9 +335,8 @@ namespace AlpineResort.UI
             bool over = _topBar.Contains(mouse) || _calendarHud.Contains(mouse);
             if (Game.MenuOpen)
                 over = true;
-            if (!SkiMode)
-                over |= _panel.Contains(mouse);
-            if (!SkiMode && _showCameraControls && Screen.width >= 520f)
+            over |= _panel.Contains(mouse);
+            if (_showCameraControls && Screen.width >= 520f)
                 over |= _cameraControls.Contains(mouse);
             if (Game.StatusVisible)
                 over |= _toast.Contains(mouse);
@@ -357,7 +344,7 @@ namespace AlpineResort.UI
                 over |= _seasonCard.Contains(mouse);
             if (Game.Sim.SeasonReviewPending)
                 over |= SeasonReviewRect().Contains(mouse);
-            if (!SkiMode && Game.Tool != BuildTool.None)
+            if (Game.Tool != BuildTool.None)
                 over |= new Rect(0f, Screen.height - 124f, Screen.width, 124f).Contains(mouse);
             PointerOverUi = over;
             string focus = GUI.GetNameOfFocusedControl();
@@ -853,7 +840,7 @@ namespace AlpineResort.UI
             {
                 if (fullMountain)
                 {
-                    GUILayout.Label("The whole named network is open and staffed. Learn the mountain, watch the surface mix, then ski it yourself.", _wrap);
+                    GUILayout.Label("The whole named network is open and staffed. Learn the mountain, watch the surface mix, then tune operations.", _wrap);
                     GUILayout.Label("✓ Service: " + sim.Lifts.Count + " lifts and " + sim.Runs.Count + " named pistes", _small);
                     GUILayout.Label((liveCapacity > 0.0 && sim.LastDemand <= liveCapacity ? "✓" : "○") + " Flow: keep lift seats close to guest demand", _small);
                     GUILayout.Label("○ Growth: add terrain or upgrade a lift where demand outruns capacity", _small);
@@ -1007,10 +994,7 @@ namespace AlpineResort.UI
             for (int i = 0; i < sim.Runs.Count; i++)
             {
                 Run run = sim.Runs[i];
-                bool selected = Game.SelectedRunId == run.Id;
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button(selected ? "◉" : "○", _smallButton, GUILayout.Width(24f), GUILayout.Height(20f)))
-                    Game.SelectedRunId = run.Id;
                 GUI.contentColor = DifficultyColor(run.DifficultyLabel);
                 GUILayout.Label(run.Name + " · " + SnowSurfaceModel.Label(run.Surface) + " (" + run.DifficultyLabel + ")", _label, GUILayout.MinWidth(82f), GUILayout.ExpandWidth(true));
                 GUI.contentColor = Color.white;
@@ -1145,7 +1129,7 @@ namespace AlpineResort.UI
 
             DrawFacilitySummary(sim);
 
-            GUILayout.Label("Press <b>F</b> to ski a run yourself · <b>Space</b> pause · <b>1-4</b> speed · <b>N</b> next day", _wrap);
+            GUILayout.Label("Press <b>Space</b> to pause · <b>1-4</b> speed · <b>N</b> next day", _wrap);
         }
 
         private void DrawMountainAnalysis(ResortSim sim)
@@ -2106,7 +2090,7 @@ namespace AlpineResort.UI
 
             GUILayout.BeginVertical(_card);
             GUILayout.Label("SOUND", _h2);
-            bool audio = GUILayout.Toggle(Game.AudioEnabled, "Procedural mountain soundscape · wind, lift hum, ski carve, UI ticks", _smallButton, GUILayout.Height(30f));
+            bool audio = GUILayout.Toggle(Game.AudioEnabled, "Procedural mountain soundscape · wind, lift hum, UI ticks", _smallButton, GUILayout.Height(30f));
             if (audio != Game.AudioEnabled)
                 Game.AudioEnabled = audio;
             GUILayout.Label("Sound is synthesised on this device; no audio files are loaded. Saved with your display preferences.", _small);
@@ -2316,49 +2300,6 @@ namespace AlpineResort.UI
                 case WeatherKind.WarmSpell: return "◉";
                 case WeatherKind.Storm: return "⚡";
                 default: return "◇";
-            }
-        }
-
-        private void DrawSkiOverlay()
-        {
-            float speed = Mathf.Max(0f, Game.Skier.SpeedKmh);
-            float overlayWidth = Mathf.Min(280f, Screen.width - 36f);
-            Rect overlay = new Rect(18f, Screen.height - 182f, overlayWidth, 156f);
-            DrawRetroPanel(overlay, new Color(0.05f, 0.09f, 0.14f, 0.92f));
-            GUI.Label(new Rect(overlay.x + 14f, overlay.y + 8f, 190f, 18f), "MOUNTAIN RADIO  /  LIVE", _metricLabel);
-            GUI.color = new Color(0.96f, 0.68f, 0.25f);
-            GUI.DrawTexture(new Rect(overlay.x + 14f, overlay.y + 30f, overlay.width - 28f, 2f), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(overlay.x + 12f, overlay.y + 34f, Mathf.Min(150f, overlay.width - 96f), 52f), Mathf.RoundToInt(speed).ToString(), _h1);
-            GUI.Label(new Rect(overlay.x + overlay.width - 86f, overlay.y + 53f, 80f, 24f), "KM/H", _h2);
-            Rect speedTrack = new Rect(overlay.x + 14f, overlay.y + 88f, overlay.width - 28f, 10f);
-            DrawBar(speedTrack, speed / 100f, speed > 70f ? new Color(0.95f, 0.38f, 0.28f) : new Color(0.38f, 0.78f, 0.88f), new Color(0.11f, 0.16f, 0.21f));
-            GUI.Label(new Rect(overlay.x + 14f, overlay.y + 102f, overlay.width - 28f, 20f),
-                "VERT " + Mathf.RoundToInt(Game.Skier.Vertical) + " M    /    TOP " + Mathf.RoundToInt(Game.Skier.TopSpeedKmh) + " KM/H", _small);
-            Run skiRun = Game.Sim != null && Game.SelectedRunId >= 0 ? Game.Sim.FindRun(Game.SelectedRunId) : null;
-            string bestText = skiRun != null && skiRun.BestSkiSeconds > 0.0
-                ? "  ·  BEST " + ResortSim.FormatSkiTime(skiRun.BestSkiSeconds) : "";
-            GUI.Label(new Rect(overlay.x + 14f, overlay.y + 122f, overlay.width - 28f, 20f),
-                "TIME " + ResortSim.FormatSkiTime(Game.Skier.ElapsedSeconds) + "  ·  GATES " +
-                Game.Skier.GatesPassed + "/" + Game.Skier.GatesTotal + bestText, _small);
-
-            float controlsWidth = Mathf.Min(282f, Screen.width - 36f);
-            Rect controls = new Rect(Screen.width - controlsWidth - 18f, Screen.height - 104f, controlsWidth, 78f);
-            DrawRetroPanel(controls, new Color(0.05f, 0.09f, 0.14f, 0.88f));
-            GUI.Label(new Rect(controls.x + 12f, controls.y + 8f, controls.width - 24f, 18f),
-                Screen.width < 540f ? "A/D CARVE  ·  W TUCK  ·  S BRAKE" : "A / D  CARVE     W  TUCK / ACCELERATE     S  BRAKE", _metricLabel);
-            GUI.Label(new Rect(controls.x + 12f, controls.y + 34f, controls.width - 24f, 22f),
-                Screen.width < 540f ? "SPACE JUMP  ·  R RESTART  ·  F EXIT" : "SPACE  JUMP     R  RESTART RUN     F  RETURN TO RESORT", _small);
-
-            if (Game.Skier.Finished)
-            {
-                float doneWidth = Mathf.Min(480f, Screen.width - 24f);
-                Rect done = new Rect((Screen.width - doneWidth) * 0.5f, Screen.height * 0.35f, doneWidth, 74f);
-                GUI.Box(done, GUIContent.none, _panelStyle);
-                GUILayout.BeginArea(new Rect(done.x + 14f, done.y + 10f, done.width - 28f, done.height - 20f));
-                GUILayout.Label(Game.Skier.Result, _label);
-                GUILayout.Label("Returning to the resort...", _small);
-                GUILayout.EndArea();
             }
         }
 

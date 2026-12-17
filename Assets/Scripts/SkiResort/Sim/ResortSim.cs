@@ -1068,43 +1068,6 @@ namespace AlpineResort.Sim
             return true;
         }
 
-        // ---- Ski run records -------------------------------------------------
-
-        /// <summary>
-        /// Records one player ski run. Returns true when the run exists; sets
-        /// <paramref name="newRecord"/> when the time beats the stored best.
-        /// </summary>
-        public bool RecordSkiRun(int runId, double seconds, double topSpeedKmh, out bool newRecord)
-        {
-            newRecord = false;
-            Run run = FindRun(runId);
-            if (run == null || seconds <= 0.0 || double.IsNaN(seconds) || double.IsInfinity(seconds))
-                return false;
-            if (topSpeedKmh > run.BestSkiTopSpeedKmh)
-                run.BestSkiTopSpeedKmh = topSpeedKmh;
-            if (run.BestSkiSeconds <= 0.0 || seconds < run.BestSkiSeconds)
-            {
-                run.BestSkiSeconds = seconds;
-                run.BestSkiDay = Day;
-                newRecord = true;
-                Message = "New best time on " + run.Name + ": " + FormatSkiTime(seconds) +
-                    " · top speed " + Math.Round(topSpeedKmh) + " km/h.";
-            }
-            return true;
-        }
-
-        /// <summary>Formats a ski time as m:ss.t or s.t under a minute.</summary>
-        public static string FormatSkiTime(double seconds)
-        {
-            if (seconds < 0.0 || double.IsNaN(seconds))
-                seconds = 0.0;
-            if (seconds < 60.0)
-                return seconds.ToString("0.0") + " s";
-            int minutes = (int)(seconds / 60.0);
-            double rest = seconds - minutes * 60.0;
-            return minutes + ":" + rest.ToString("00.0");
-        }
-
         public bool TryStartResearch(string nodeId, out string error)
         {
             error = null;

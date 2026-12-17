@@ -168,7 +168,7 @@ namespace AlpineResort.UI
             BuildFacilitiesCard(parent);
             BuildOperationsCard(parent);
 
-            Text hint = UGuiKit.Wrapped(parent, "WASD move - Shift fast - right-drag orbit - Space pause - F ski - 1-4 speed - N next day - Tab panel", 9, HudPalette.Faint, 26f);
+            Text hint = UGuiKit.Wrapped(parent, "WASD move - Shift fast - right-drag orbit - Space pause - 1-4 speed - N next day - Tab panel", 9, HudPalette.Faint, 26f);
             hint.raycastTarget = false;
         }
 
@@ -348,7 +348,6 @@ namespace AlpineResort.UI
                     Divider(body);
 
                 HorizontalLayoutGroup head = TabRow(body, 20f);
-                Button select = Mini(head.transform, HudIcon.Run, "Select " + run.Name, () => Game.SelectedRunId = run.Id, 20);
                 Text name = UGuiKit.Line(head.transform, run.Name, 11, HudPalette.Text, 18f);
                 name.fontStyle = FontStyle.Bold;
                 name.horizontalOverflow = HorizontalWrapMode.Overflow;
@@ -390,7 +389,6 @@ namespace AlpineResort.UI
                     if (Game.Sim.TryRemoveRun(run.Id, out error))
                     {
                         Game.Visuals.RemoveRunVisual(run.Id);
-                        Game.SelectedRunId = -1;
                         Game.SetStatus(Game.Sim.Message, 5f, 1);
                     }
                     else
@@ -404,8 +402,6 @@ namespace AlpineResort.UI
                 _tabRefreshers.Add(() =>
                 {
                     ResortSim sim = Game.Sim;
-                    bool selected = Game.SelectedRunId == run.Id;
-                    TintButton(select, selected ? new Color(0.95f, 0.62f, 0.2f, 1f) : Color.white);
                     difficulty.color = DifficultyColor(run.DifficultyLabel);
                     status.text = run.IsOpen ? (run.Served ? "OPEN" : "NO LIFT") : "CLOSED";
                     status.color = run.IsOpen ? (run.Served ? HudPalette.Good : HudPalette.Warm) : HudPalette.Bad;

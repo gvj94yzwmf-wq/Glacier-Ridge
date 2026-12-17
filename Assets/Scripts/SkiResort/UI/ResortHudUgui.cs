@@ -23,7 +23,6 @@ namespace AlpineResort.UI
     {
         public ResortGame Game;
 
-        public bool SkiMode { get; set; }
         public bool PhotoMode { get; set; }
         public bool PointerOverUi { get; private set; }
         public bool IsTyping { get; private set; }
@@ -89,8 +88,6 @@ namespace AlpineResort.UI
         private int _builtLoans = -1;
         private string _techSelected = "";
         private float _refreshTimer;
-        private float _liveTimer;
-        private bool _lastSki;
         private bool _lastPhoto;
         private bool _lastSummary;
         private bool _broken;
@@ -183,7 +180,6 @@ namespace AlpineResort.UI
             BuildBanner();
             BuildToasts();
             BuildTooltip();
-            BuildSkiPanel();
             BuildOverlays();
             RebuildTab();
             Refresh(0f);
@@ -419,8 +415,6 @@ namespace AlpineResort.UI
                 Refresh(0f);
             });
 
-            Button ski = UGuiKit.IconButton(column.transform, HudIcon.Ski, "Ski a run yourself (F)", 32, false, Mathf.RoundToInt(HudStyle.RailButton));
-            ski.onClick.AddListener(() => Game.EnterSkiMode());
         }
 
         private void SelectTab(int index)
@@ -794,15 +788,14 @@ namespace AlpineResort.UI
 
         private void ApplyMode()
         {
-            bool ski = SkiMode;
             bool photo = PhotoMode;
 
             SetActive(_topBar, !photo);
-            SetActive(_rail, !photo && !ski);
-            SetActive(_panel, !photo && !ski && _panelOpen);
-            SetActive(_minimap, !photo && !ski);
+            SetActive(_rail, !photo);
+            SetActive(_panel, !photo && _panelOpen);
+            SetActive(_minimap, !photo);
             SetActive(_toastRoot, !photo);
-            SetActive(_banner, !photo && !ski && Game.Tool != BuildTool.None);
+            SetActive(_banner, !photo && Game.Tool != BuildTool.None);
             if (_tip != null && photo)
                 _tip.gameObject.SetActive(false);
 
@@ -815,11 +808,10 @@ namespace AlpineResort.UI
             SetActive(_summaryPanel, overlaysVisible && !_summaryDismissed && SummaryVisible() && !_pauseMenu && !_helpOpen && !Game.Sim.BoardMeetingPending);
             SetActive(_boardPanel, overlaysVisible && Game.Sim.BoardMeetingPending);
             SetActive(_stylePanel, overlaysVisible && _stylePromptOpen && !Game.Sim.BoardMeetingPending);
-            SetActive(_skiPanel, ski && !photo);
 
             for (int i = 0; i < _railBacks.Length; i++)
             {
-                bool active = _tab == i && _panelOpen && !ski && !photo;
+                bool active = _tab == i && _panelOpen && !photo;
                 if (_railBacks[i] != null)
                 {
                     _railBacks[i].sprite = UGuiKit.Art(active ? "iconbutton-active" : "iconbutton", 14);
@@ -828,7 +820,6 @@ namespace AlpineResort.UI
                 }
             }
 
-            _lastSki = ski;
             _lastPhoto = photo;
         }
 
@@ -858,10 +849,10 @@ namespace AlpineResort.UI
             if (!PhotoMode && !_stylePromptOpen && TabPressed())
                 TogglePanel();
 
-            if (SkiMode != _lastSki || PhotoMode != _lastPhoto)
+            if (PhotoMode != _lastPhoto)
             {
                 ApplyMode();
-                if (!SkiMode && !PhotoMode)
+                if (!PhotoMode)
                     RebuildTab();
             }
 
@@ -876,20 +867,19 @@ namespace AlpineResort.UI
 
             if (Game.Tool == BuildTool.None && _banner != null && _banner.gameObject.activeSelf)
                 SetActive(_banner, false);
-            else if (Game.Tool != BuildTool.None && !SkiMode && !PhotoMode && _banner != null && !_banner.gameObject.activeSelf)
+            else if (Game.Tool != BuildTool.None && !PhotoMode && _banner != null && !_banner.gameObject.activeSelf)
                 SetActive(_banner, true);
 
-            if (_panelOpen && !SkiMode && !PhotoMode && _rebuildRequested)
+            if (_panelOpen && !PhotoMode && _rebuildRequested)
             {
                 _rebuildRequested = false;
                 RebuildTab();
             }
 
-            if (_panelOpen && !SkiMode && !PhotoMode && TabStructureChanged())
+            if (_panelOpen && !PhotoMode && TabStructureChanged())
                 RebuildTab();
 
             UpdateToasts();
-            UpdateLiveValues();
 
             _refreshTimer -= Time.unscaledDeltaTime;
             if (_refreshTimer <= 0f)
@@ -930,21 +920,6 @@ namespace AlpineResort.UI
             UpdatePointerState();
         }
 
-        private void UpdateLiveValues()
-        {
-            _liveTimer -= Time.unscaledDeltaTime;
-            if (_liveTimer > 0f)
-                return;
-            _liveTimer = 0.1f;
-
-            if (SkiMode && Game.Skier != null)
-            {
-                if (_skiStatus != null)
-                    _skiStatus.text = Mathf.RoundToInt(Game.Skier.SpeedKmh) + " km/h";
-                RefreshSkiPanel();
-            }
-        }
-
         private void UpdatePointerState()
         {
             Vector2 pointer = PointerPosition();
@@ -963,7 +938,7 @@ namespace AlpineResort.UI
 
             if (!over)
             {
-                RectTransform[] overlays = { _pausePanel, _helpPanel, _settingsPanel, _summaryPanel, _stylePanel, _skiPanel };
+                RectTransform[] overlays = { _pausePanel, _helpPanel, _settingsPanel, _summaryPanel, _stylePanel };
                 for (int i = 0; i < overlays.Length; i++)
                 {
                     if (overlays[i] != null && overlays[i].gameObject.activeInHierarchy &&
@@ -1024,7 +999,6 @@ namespace AlpineResort.UI
             _confirmNewSeason = false;
             _checklistDismissed = false;
             _rebuildRequested = false;
-            SkiMode = false;
             SetPhotoMode(false);
             if (Built)
             {
@@ -1035,7 +1009,7 @@ namespace AlpineResort.UI
 
         public void TogglePauseMenu()
         {
-            if (SkiMode || PhotoMode || _stylePromptOpen)
+            if (PhotoMode || _stylePromptOpen)
                 return;
             _pauseMenu = !_pauseMenu;
             if (!_pauseMenu)
@@ -1091,8 +1065,6 @@ namespace AlpineResort.UI
 
         public void TogglePhotoMode()
         {
-            if (SkiMode)
-                return;
             SetPhotoMode(!PhotoMode);
             if (PhotoMode)
             {
@@ -1180,7 +1152,6 @@ namespace AlpineResort.UI
             _helpPanel = null;
             _settingsPanel = null;
             _summaryPanel = null;
-            _skiPanel = null;
             _stylePanel = null;
             _styleDensityNote = null;
             _styleContrastNote = null;
@@ -1199,9 +1170,6 @@ namespace AlpineResort.UI
             _summarySubtitle = null;
             _summaryNumbers = null;
             _summaryGoalsCount = null;
-            _skiStatus = null;
-            _skiInfo = null;
-            _skiResult = null;
 
             _globalRefreshers.Clear();
             _tabRefreshers.Clear();
